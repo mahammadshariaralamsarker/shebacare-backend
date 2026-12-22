@@ -3,6 +3,11 @@ import { AppController } from './app.controller';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { DoctorsModule } from './doctors/doctors.module';
+import { AppointmentsModule } from './appointments/appointments.module';
+import { PaymentsModule } from './payments/payments.module';
 
-@Module({ imports: [PrismaModule, AuthModule, DoctorsModule], controllers: [AppController] })
+@Module({
+  imports: [PrismaModule, AuthModule, DoctorsModule, AppointmentsModule, PaymentsModule],
+  controllers: [AppController],
+})
 export class AppModule {}

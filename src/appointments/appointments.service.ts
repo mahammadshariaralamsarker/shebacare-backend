@@ -1,0 +1,90 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { CreateAppointmentDto } from './dto';
+
+const appointmentInclude = {
+  doctor: { include: { user: { select: { id: true, name: true, email: true } } } },
+  patient: { select: { id: true, name: true, email: true } },
+};
+
+@Injectable()
+export class AppointmentsService {
+  constructor(private prisma: PrismaService) {}
+
+  async create(patient: any, dto: CreateAppointmentDto) {
+    const doctor = await this.prisma.doctorProfile.findUnique({ where: { id: dto.doctorId } });
+    if (!doctor) throw new NotFoundException('Doctor not found');
+
+    // Business rule: NO DOUBLE BOOKING.
+    // The same doctor + date + time slot can have only one active booking.
+    // Cancelled appointments are excluded, so cancelling frees the slot
+    // for another patient (that is why there is no DB unique constraint).
+    const clash = await this.prisma.appointment.findFirst({
+      where: {
+        doctorId: dto.doctorId, date: dto.date, timeSlot: dto.timeSlot,
+        status: { not: 'CANCELLED' },
+      },
+    });
+    if (clash) throw new ConflictException('This time slot is already booked for this doctor');
+
+    return this.prisma.appointment.create({
+      data: { patientId: patient.id, ...dto, status: 'PENDING', paymentStatus: 'UNPAID' },
+      include: appointmentInclude,
+    });
+  }
+
+  // Role-aware list: patient sees own, doctor sees own patients, admin sees all.
+  async findMine(user: any) {
+    const where: any =
+      user.role === 'ADMIN' ? {} :
+      user.role === 'DOCTOR' ? { doctor: { userId: user.id } } :
+      { patientId: user.id };
+    return this.prisma.appointment.findMany({
+      where, include: appointmentInclude, orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  private async getOwned(user: any, id: string) {
+    const appt = await this.prisma.appointment.findUnique({ where: { id }, include: appointmentInclude });
+    if (!appt) throw new NotFoundException('Appointment not found');
+    const isOwner = appt.patientId === user.id || appt.doctor.userId === user.id;
+    if (user.role !== 'ADMIN' && !isOwner) {
+      throw new ForbiddenException('You can only access your own appointments');
+    }
+    return appt;
+  }
+
+  async findOne(user: any, id: string) {
+    return this.getOwned(user, id);
+  }
+
+  // Status flow: PENDING -> PAID (Stripe verify) -> APPROVED -> COMPLETED,
+  // or CANCELLED. Who may move it depends on the role:
+  // patient: cancel own only. doctor: approve/complete/cancel own. admin: any.
+  async updateStatus(user: any, id: string, status: string) {
+    const appt = await this.getOwned(user, id);
+
+    if (user.role === 'PATIENT' && status !== 'CANCELLED') {
+      throw new ForbiddenException('Patients can only cancel their appointment');
+    }
+    if (user.role === 'DOCTOR' && !['APPROVED', 'COMPLETED', 'CANCELLED'].includes(status)) {
+      throw new ForbiddenException('Doctors can approve, complete or cancel appointments');
+    }
+    if (['COMPLETED', 'CANCELLED'].includes(appt.status) && user.role !== 'ADMIN') {
+      throw new BadRequestException(`A ${appt.status.toLowerCase()} appointment cannot be changed`);
+    }
+    if (status === 'COMPLETED' && appt.status !== 'APPROVED' && appt.status !== 'PAID' && user.role !== 'ADMIN') {
+      throw new BadRequestException('Only an approved/paid appointment can be completed');
+    }
+
+    return this.prisma.appointment.update({
+      where: { id }, data: { status: status as any }, include: appointmentInclude,
+    });
+  }
+
+  async remove(user: any, id: string) {
+    await this.getOwned(user, id);
+    await this.prisma.appointment.delete({ where: { id } });
+    return { message: 'Appointment deleted' };
+  }
+}

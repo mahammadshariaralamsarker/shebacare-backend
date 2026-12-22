@@ -1,0 +1,80 @@
+// Sheba - Doctor Appointment Booking
+// PostgreSQL via Prisma. Run: npx prisma migrate dev  (or db push)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  PATIENT
+  DOCTOR
+  ADMIN
+}
+
+enum AppointmentStatus {
+  PENDING    // booked, waiting for payment / doctor decision
+  PAID       // Stripe payment verified on the server
+  APPROVED   // doctor confirmed the slot
+  COMPLETED  // visit finished
+  CANCELLED  // cancelled by patient, doctor or admin (frees the slot)
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+}
+
+model User {
+  id           String         @id @default(cuid())
+  name         String
+  email        String         @unique
+  passwordHash String? // null for Google-only accounts
+  googleId     String?        @unique // null for email/password accounts
+  role         Role           @default(PATIENT)
+  isBlocked    Boolean        @default(false)
+  createdAt    DateTime       @default(now())
+  doctorProfile DoctorProfile?
+  appointments Appointment[]  @relation("PatientAppointments")
+}
+
+model DoctorProfile {
+  id            String        @id @default(cuid())
+  userId        String        @unique
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialty     String        // e.g. Cardiology
+  bio           String
+  fee           Int           // consultation fee in BDT (whole taka, no floats for money)
+  experience    Int           // years of experience
+  location      String        // chamber / hospital + area
+  availableDays String        // e.g. "Sat, Sun, Mon, Wed"
+  createdAt     DateTime      @default(now())
+  appointments  Appointment[]
+}
+
+model Appointment {
+  id              String            @id @default(cuid())
+  patientId       String
+  patient         User              @relation("PatientAppointments", fields: [patientId], references: [id], onDelete: Cascade)
+  doctorId        String            // DoctorProfile id (not the user id)
+  doctor          DoctorProfile     @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  date            String            // "YYYY-MM-DD" - a calendar day, no timezone surprises
+  timeSlot        String            // e.g. "10:00 AM"
+  reason          String
+  status          AppointmentStatus @default(PENDING)
+  paymentStatus   PaymentStatus     @default(UNPAID)
+  stripeSessionId String?
+  createdAt       DateTime          @default(now())
+
+  // NOTE: no @@unique([doctorId, date, timeSlot]) here on purpose.
+  // A DB unique constraint would also block re-booking a slot whose old
+  // appointment was CANCELLED. Instead the service checks for an existing
+  // non-cancelled appointment for the same doctor+date+slot before creating
+  // (see appointments.service.ts). Trade-off explained in the README.
+  @@index([doctorId, date, timeSlot])
+  @@index([patientId])
+}

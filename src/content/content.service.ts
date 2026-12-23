@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContactDto, NewsletterDto, ValidateOfferDto } from './dto';
 import { MailService } from '../mail/mail.service';
@@ -7,37 +7,57 @@ import { MailService } from '../mail/mail.service';
 // Admin manages offers/notices and reads subscribers/messages via /api/admin/*.
 @Injectable()
 export class ContentService {
+  private readonly logger = new Logger(ContentService.name);
+
   constructor(private prisma: PrismaService, private mail: MailService) {}
+
+  // Public home-page endpoints must never 500 the page: if one query fails
+  // (e.g. a schema column not pushed to the live DB yet), log it and fall
+  // back to an empty/zero value so the rest of the page still renders.
+  private async safe<T>(label: string, fallback: T, run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (err) {
+      this.logger.error(`Public content query failed (${label}): ${(err as Error)?.message ?? err}`);
+      return fallback;
+    }
+  }
 
   // Only offers a patient can actually use right now.
   offers() {
-    return this.prisma.offer.findMany({
-      where: {
-        isActive: true,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    return this.safe('offers', [], () =>
+      this.prisma.offer.findMany({
+        where: {
+          isActive: true,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    );
   }
 
   notices() {
-    return this.prisma.notice.findMany({
-      where: { isActive: true },
-      orderBy: { createdAt: 'desc' },
-    });
+    return this.safe('notices', [], () =>
+      this.prisma.notice.findMany({
+        where: { isActive: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+    );
   }
 
   // Public specialties derived from approved doctor profiles only, so the
   // home page / filter list never shows a specialty with no bookable doctor.
   async specialties() {
-    const grouped = await this.prisma.doctorProfile.groupBy({
-      by: ['specialty'],
-      where: { isApproved: true },
-      _count: { _all: true },
+    return this.safe('specialties', [] as { name: string; doctorCount: number }[], async () => {
+      const grouped = await this.prisma.doctorProfile.groupBy({
+        by: ['specialty'],
+        where: { isApproved: true },
+        _count: { _all: true },
+      });
+      return grouped
+        .map((row) => ({ name: row.specialty, doctorCount: row._count._all }))
+        .sort((a, b) => b.doctorCount - a.doctorCount || a.name.localeCompare(b.name));
     });
-    return grouped
-      .map((row) => ({ name: row.specialty, doctorCount: row._count._all }))
-      .sort((a, b) => b.doctorCount - a.doctorCount || a.name.localeCompare(b.name));
   }
 
   // Public aggregate counts for the home page. Counts only - no patient,
@@ -45,17 +65,27 @@ export class ContentService {
   async stats() {
     const [doctors, specialties, appointments, completedAppointments, offers, notices] =
       await Promise.all([
-        this.prisma.doctorProfile.count({ where: { isApproved: true } }),
+        this.safe('stats.doctors', 0, () =>
+          this.prisma.doctorProfile.count({ where: { isApproved: true } }),
+        ),
         this.specialties(),
-        this.prisma.appointment.count({ where: { status: { not: 'CANCELLED' } } }),
-        this.prisma.appointment.count({ where: { status: 'COMPLETED' } }),
-        this.prisma.offer.count({
-          where: {
-            isActive: true,
-            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-          },
-        }),
-        this.prisma.notice.count({ where: { isActive: true } }),
+        this.safe('stats.appointments', 0, () =>
+          this.prisma.appointment.count({ where: { status: { not: 'CANCELLED' } } }),
+        ),
+        this.safe('stats.completedAppointments', 0, () =>
+          this.prisma.appointment.count({ where: { status: 'COMPLETED' } }),
+        ),
+        this.safe('stats.offers', 0, () =>
+          this.prisma.offer.count({
+            where: {
+              isActive: true,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+            },
+          }),
+        ),
+        this.safe('stats.notices', 0, () =>
+          this.prisma.notice.count({ where: { isActive: true } }),
+        ),
       ]);
     return {
       doctors,

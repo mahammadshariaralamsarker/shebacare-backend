@@ -22,4 +22,6 @@ EXPOSE $PORT
 
 # On boot: sync DB schema, seed demo data, start API.
 # Render provides PORT; DATABASE_URL/DIRECT_URL etc. come from env vars.
-CMD ["sh", "-c", "npx prisma db push && node prisma/seed.js && node dist/main.js"]
+# db push / seed failures are logged but must not stop the API from booting
+# (a failed push previously left new columns missing and endpoints 500ing).
+CMD ["sh", "-c", "npx prisma db push || echo 'WARN: prisma db push failed, starting API anyway'; node prisma/seed.js || echo 'WARN: seed failed, starting API anyway'; node dist/main.js"]

@@ -6,8 +6,8 @@
   "scripts": {
     "build": "nest build",
     "start": "node dist/main.js",
-    "start:dev": "nest start --watch",
-    "dev": "nest start --watch",
+    "start:dev": "prisma generate && prisma db push && node prisma/seed.js && start /b npx prisma studio --port 5555 && nest start --watch",
+    "dev": "prisma generate && prisma db push && node prisma/seed.js && start /b npx prisma studio --port 5555 && nest start --watch",
     "seed": "node prisma/seed.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
@@ -17,7 +17,6 @@
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
-    "@nestjs/swagger": "^11.4.8",
     "@prisma/client": "^6.0.0",
     "bcryptjs": "^3.0.0",
     "class-transformer": "^0.5.1",

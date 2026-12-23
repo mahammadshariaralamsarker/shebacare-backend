@@ -6,8 +6,8 @@
   "scripts": {
     "build": "nest build",
     "start": "node dist/main.js",
-    "start:dev": "prisma generate && prisma db push && node prisma/seed.js && start /b npx prisma studio --port 5555 && nest start --watch",
-    "dev": "prisma generate && prisma db push && node prisma/seed.js && start /b npx prisma studio --port 5555 && nest start --watch",
+    "start:dev": "node -e \"const fs=require('fs');let e=fs.readFileSync('.env','utf8');if(!/^DIRECT_URL=/m.test(e)){let m=e.match(/^DATABASE_URL=(.+)$/m);if(m)fs.appendFileSync('.env','\\nDIRECT_URL='+m[1]+ '\\n')}\" && prisma generate && prisma db push && node prisma/seed.js && start /b npx prisma studio --port 5555 && nest start --watch",
+    "dev": "node -e \"const fs=require('fs');let e=fs.readFileSync('.env','utf8');if(!/^DIRECT_URL=/m.test(e)){let m=e.match(/^DATABASE_URL=(.+)$/m);if(m)fs.appendFileSync('.env','\\nDIRECT_URL='+m[1]+ '\\n')}\" && prisma generate && prisma db push && node prisma/seed.js && start /b npx prisma studio --port 5555 && nest start --watch",
     "seed": "node prisma/seed.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

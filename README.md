@@ -101,6 +101,42 @@ Google login needs `GOOGLE_CLIENT_ID`; Stripe checkout needs a sandbox
 them those endpoints return a clear `501` instead of crashing.
 If your Stripe sandbox rejects `bdt`, set `STRIPE_CURRENCY=usd`.
 
+## Email on Render free (Gmail API — free, no new account)
+
+Render free blocks outbound SMTP (25/465/587), so Gmail SMTP/App Password
+cannot send from production. Instead the backend sends through the
+**Gmail API over HTTPS** using your own Gmail account. Provider priority in
+`src/mail/mail.service.ts`: Gmail API → Brevo → Resend → SMTP (local only).
+
+One-time setup (~10 min, uses the same Google Cloud project as Google login):
+
+1. [console.cloud.google.com](https://console.cloud.google.com) → select your
+   project → **APIs & Services → Library** → search **Gmail API** → **Enable**.
+2. **APIs & Services → OAuth consent screen**: User type **External**, app name
+   `ShebaCare`, your email as support/developer contact → Save. Then click
+   **Publish app** (important: in "Testing" mode refresh tokens expire after
+   7 days; published = no expiry. "Unverified app" warning is fine for own use).
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID** →
+   type **Web application**, name `ShebaCare Mail`, Authorized redirect URI:
+   `https://developers.google.com/oauthplayground` → Create. Copy the
+   **Client ID** and **Client secret**.
+4. Open [OAuth 2.0 Playground](https://developers.google.com/oauthplayground):
+   gear icon (top right) → tick **Use your own OAuth credentials** → paste
+   Client ID + secret → close. In the left list find **Gmail API v1** → tick
+   `https://www.googleapis.com/auth/gmail.send` → **Authorize APIs** → sign in
+   with the Gmail that will send mail → allow (Advanced → Go to ShebaCare if
+   warned). Then **Exchange authorization code for tokens** → copy the
+   **Refresh token**.
+5. Render → `shebacare-backend` → **Environment** → add:
+   `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, and set
+   `MAIL_FROM` to `ShebaCare <that-gmail-address>` → Save (auto-redeploy).
+6. Test: register on the live site — OTP mail arrives from your Gmail.
+   Render log shows `Mail sent via gmail to ...`.
+
+Never commit these values or paste them in chat — only in Render Environment
+(and local `.env` if testing locally). Gmail free quota is ~500 sends/day,
+plenty for OTP/booking mail.
+
 ## API list
 ```
 GET    /health
@@ -167,10 +203,9 @@ New features on top of the original booking flow:
   movement in Stripe is done from the Stripe dashboard).
 - **Follow-ups** — `GET /api/admin/followups` returns tomorrow's upcoming
   appointments, unpaid appointments, and the 30 most recent completed ones,
-  each with patient email/phone and doctor name. There is **no SMTP/mail
-  server** in this project: the admin frontend turns a row into a `mailto:`
-  link with a ready-made reminder/thank-you template, sent from the admin's
-  own mail app. Nothing is emailed automatically by the backend.
+  each with patient email/phone and doctor name. The backend emails OTP,
+  booking, payment and follow-up mails automatically (see "Email on Render
+  free" above); the admin frontend also offers a `mailto:` template.
 - **Newsletter + contact** — public subscribe (idempotent by email) and
   contact-form endpoints; admin reads subscribers/messages and marks
   messages read.

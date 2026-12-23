@@ -17,9 +17,12 @@ const esc = (v: any) =>
   );
 
 // Real email sending. Provider priority:
-//  1. Brevo HTTPS API  (BREVO_API_KEY)  — works on Render FREE tier.
-//  2. Resend HTTPS API (RESEND_API_KEY) — works on Render FREE tier.
-//  3. SMTP (Gmail App Password: SMTP_HOST=smtp.gmail.com, SMTP_PORT=587,
+//  1. Gmail API over HTTPS (GMAIL_CLIENT_ID + GMAIL_CLIENT_SECRET +
+//     GMAIL_REFRESH_TOKEN) — free, no new account, works on Render FREE.
+//     Setup steps are in README ("Email on Render free").
+//  2. Brevo HTTPS API  (BREVO_API_KEY)  — works on Render FREE tier.
+//  3. Resend HTTPS API (RESEND_API_KEY) — works on Render FREE tier.
+//  4. SMTP (Gmail App Password: SMTP_HOST=smtp.gmail.com, SMTP_PORT=587,
 //     SMTP_USER=your@gmail.com, SMTP_PASS=<16-char app password>).
 // IMPORTANT: Render free web services BLOCK outbound SMTP ports 25/465/587,
 // so Gmail SMTP silently times out there no matter how correct the password
@@ -31,8 +34,11 @@ const esc = (v: any) =>
 export class MailService {
   private readonly logger = new Logger(MailService.name);
   private transporter: any = null;
+  private gmailAccessToken: { token: string; expiresAt: number } | null = null;
+  private gmailSender: string | null = null;
 
-  get provider(): 'brevo' | 'resend' | 'smtp' | 'none' {
+  get provider(): 'gmail' | 'brevo' | 'resend' | 'smtp' | 'none' {
+    if (process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN) return 'gmail';
     if (process.env.BREVO_API_KEY) return 'brevo';
     if (process.env.RESEND_API_KEY) return 'resend';
     if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
@@ -48,6 +54,69 @@ export class MailService {
     const raw = process.env.MAIL_FROM || `ShebaCare <${process.env.SMTP_USER || 'onboarding@resend.dev'}>`;
     const m = raw.match(/^\s*(.*?)\s*<\s*([^>]+)\s*>\s*$/);
     return m ? { name: m[1] || 'ShebaCare', email: m[2] } : { name: 'ShebaCare', email: raw.trim() };
+  }
+
+
+  // Gmail API (HTTPS, port 443) — bypasses Render free SMTP block.
+  // Refresh token -> short-lived access token (cached until ~1 min before expiry).
+  private async gmailToken(): Promise<string> {
+    if (this.gmailAccessToken && this.gmailAccessToken.expiresAt > Date.now() + 60_000) {
+      return this.gmailAccessToken.token;
+    }
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: process.env.GMAIL_CLIENT_ID as string,
+        client_secret: process.env.GMAIL_CLIENT_SECRET as string,
+        refresh_token: process.env.GMAIL_REFRESH_TOKEN as string,
+        grant_type: 'refresh_token',
+      }),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) {
+      throw new Error(`Gmail token refresh HTTP ${res.status}: ${data.error_description || data.error || 'failed'} (refresh token expired/revoked? redo README setup)`);
+    }
+    this.gmailAccessToken = { token: data.access_token, expiresAt: Date.now() + (data.expires_in || 3600) * 1000 };
+    return data.access_token;
+  }
+
+  private async sendViaGmail(to: string, subject: string, html: string): Promise<void> {
+    const token = await this.gmailToken();
+    // Sender must be the authorized Gmail account. MAIL_FROM/SMTP_USER if set,
+    // otherwise ask Gmail profile once and cache it.
+    let fromEmail = this.fromParts().email;
+    if (!fromEmail || fromEmail === 'onboarding@resend.dev') {
+      if (!this.gmailSender) {
+        const prof = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data: any = await prof.json().catch(() => ({}));
+        if (!prof.ok || !data.emailAddress) throw new Error(`Gmail profile HTTP ${prof.status}`);
+        this.gmailSender = data.emailAddress;
+      }
+      fromEmail = this.gmailSender as string;
+    }
+    const mime = [
+      `From: ShebaCare <${fromEmail}>`,
+      `To: ${to}`,
+      `Subject: =?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/html; charset=UTF-8',
+      '',
+      html,
+    ].join('\r\n');
+    const raw = Buffer.from(mime, 'utf8').toString('base64url');
+    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw }),
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).slice(0, 300);
+      if (res.status === 401) this.gmailAccessToken = null; // force refresh next time
+      throw new Error(`Gmail API HTTP ${res.status}: ${detail}`);
+    }
   }
 
   private async sendViaHttps(to: string, subject: string, html: string): Promise<void> {
@@ -106,7 +175,9 @@ export class MailService {
       return { sent: false, dev: true };
     }
     try {
-      if (this.provider === 'brevo' || this.provider === 'resend') {
+      if (this.provider === 'gmail') {
+        await this.sendViaGmail(to, subject, html);
+      } else if (this.provider === 'brevo' || this.provider === 'resend') {
         await this.sendViaHttps(to, subject, html);
       } else {
         await this.transport().sendMail({

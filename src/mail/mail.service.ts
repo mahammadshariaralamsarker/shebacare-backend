@@ -71,7 +71,7 @@ export class MailService {
       <h3 style="margin:0 0 16px">${esc(title)}</h3>
       ${body}
       <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0"/>
-      <p style="font-size:12px;color:#64748b">ShebaCare — doctor appointment booking. This is an automatic email, please do not reply with passwords or OTP codes. / এটি একটি স্বয়ংক্রিয় ইমেইল।</p>
+      <p style="font-size:12px;color:#64748b">ShebaCare — doctor appointment booking. This is an automatic email, please do not reply with passwords or OTP codes.</p>
     </div>`;
   }
 
@@ -99,15 +99,13 @@ export class MailService {
       <p>Hello ${esc(name || '')},</p>
       <p>Your one-time verification code (OTP) is:</p>
       <p style="font-size:32px;font-weight:bold;letter-spacing:6px;color:#047857">${esc(code)}</p>
-      <p>This code expires in <b>10 minutes</b>. Never share it with anyone — ShebaCare will never ask for it by phone or message.</p>
-      <p>আপনার যাচাইকরণ কোডটি ১০ মিনিটের মধ্যে ব্যবহার করুন। কোডটি কারো সাথে শেয়ার করবেন না।</p>`));
+      <p>This code expires in <b>10 minutes</b>. Never share it with anyone — ShebaCare will never ask for it by phone or message.</p>`));
   }
 
   welcome(user: any) {
     return this.send(user.email, 'Welcome to ShebaCare', this.layout('Welcome to ShebaCare', `
       <p>Hello ${esc(user.name)},</p>
-      <p>Your email is verified and your ShebaCare account is ready. You can now book doctor appointments, pay online, and track visits from your dashboard.</p>
-      <p>স্বাগতম! এখন আপনি ডাক্তারের অ্যাপয়েন্টমেন্ট বুক করতে পারবেন।</p>`));
+      <p>Your email is verified and your ShebaCare account is ready. You can now book doctor appointments, pay online, and track visits from your dashboard.</p>`));
   }
 
   passwordChanged(user: any) {
@@ -120,8 +118,7 @@ export class MailService {
     const lines = this.apptLines(appt);
     const results = await Promise.all([
       this.send(appt.patient?.email, 'Appointment booked — ShebaCare', this.layout('Appointment booked', `
-        <p>Your appointment request is received. Please complete payment (if not paid) and arrive 10 minutes early.</p>${lines}
-        <p>আপনার অ্যাপয়েন্টমেন্ট বুক হয়েছে। নির্ধারিত সময়ের ১০ মিনিট আগে পৌঁছান।</p>`)),
+        <p>Your appointment request is received. Please complete payment (if not paid) and arrive 10 minutes early.</p>${lines}`)),
       this.send(appt.doctor?.user?.email, 'New appointment booked — ShebaCare', this.layout('New appointment', `
         <p>A patient booked an appointment with you.</p>${lines}`)),
     ]);
@@ -142,8 +139,7 @@ export class MailService {
     const lines = this.apptLines(appt);
     return Promise.all([
       this.send(appt.patient?.email, 'Payment successful — ShebaCare', this.layout('Payment successful', `
-        <p>We received your payment. Your appointment is confirmed for payment.</p>${lines}
-        <p>পেমেন্ট সফল হয়েছে। ধন্যবাদ!</p>`)),
+        <p>We received your payment. Your appointment is confirmed for payment.</p>${lines}`)),
       this.send(appt.doctor?.user?.email, 'Appointment payment received — ShebaCare', this.layout('Payment received', `
         <p>A patient paid for an appointment with you.</p>${lines}`)),
     ]);
@@ -153,10 +149,10 @@ export class MailService {
     const lines = this.apptLines(appt);
     const text =
       kind === 'unpaid'
-        ? '<p>Your appointment payment is still pending. Please complete payment to confirm your slot.</p><p>আপনার পেমেন্ট এখনো বাকি আছে, স্লট নিশ্চিত করতে পেমেন্ট সম্পন্ন করুন।</p>'
+        ? '<p>Your appointment payment is still pending. Please complete payment to confirm your slot.</p>'
         : kind === 'completed'
-          ? '<p>Thank you for your visit. We hope you are feeling better. Book a follow-up anytime from ShebaCare.</p><p>ধন্যবাদ! সুস্থ থাকুন।</p>'
-          : '<p>Reminder: you have an appointment tomorrow. Please arrive 10 minutes early and bring previous reports if any.</p><p>মনে করিয়ে দিচ্ছি: আগামীকাল আপনার অ্যাপয়েন্টমেন্ট আছে।</p>';
+          ? '<p>Thank you for your visit. We hope you are feeling better. Book a follow-up anytime from ShebaCare.</p>'
+          : '<p>Reminder: you have an appointment tomorrow. Please arrive 10 minutes early and bring previous reports if any.</p>';
     return this.send(appt.patient?.email, 'ShebaCare follow-up reminder', this.layout('Follow-up reminder', `${text}${lines}`));
   }
 

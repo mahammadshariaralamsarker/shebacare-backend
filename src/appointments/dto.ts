@@ -19,3 +19,10 @@ export class CreateAppointmentDto {
 export class UpdateStatusDto {
   @IsIn(['PENDING', 'PAID', 'APPROVED', 'COMPLETED', 'CANCELLED']) status: string;
 }
+
+export class DoctorNoteDto {
+  @IsString() @MaxLength(2000) note: string;
+}
+export class FollowupDto {
+  @IsIn(['upcoming', 'unpaid', 'completed']) kind: string;
+}

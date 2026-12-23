@@ -57,6 +57,7 @@ model DoctorProfile {
   availableDays String        // e.g. "Sat, Sun, Mon, Wed"
   isFeatured    Boolean       @default(false) // admin-picked: shown first in the public list
   isApproved    Boolean       @default(true)  // admin can hide a profile from the public list
+  isAvailable   Boolean       @default(true)  // doctor-controlled: accepting new bookings
   createdAt     DateTime      @default(now())
   appointments  Appointment[]
 }
@@ -85,6 +86,7 @@ model Appointment {
   paymentMethod   String? // e.g. "stripe" once paid
   paidAt          DateTime? // when payment was verified (null on old/unpaid rows)
   refundStatus    String  @default("NONE") // NONE | REQUESTED | REFUNDED (admin-managed)
+  doctorNote      String? // doctor's private note on this appointment
   createdAt       DateTime          @default(now())
 
   // NOTE: no @@unique([doctorId, date, timeSlot]) here on purpose.

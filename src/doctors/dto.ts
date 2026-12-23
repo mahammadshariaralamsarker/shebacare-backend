@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 
 export class CreateDoctorDto {
   @IsString() @MinLength(2) specialty: string;
@@ -19,4 +19,5 @@ export class UpdateDoctorDto {
   @IsOptional() @IsInt() @Min(0) experience?: number;
   @IsOptional() @IsString() @MinLength(2) location?: string;
   @IsOptional() @IsString() @MinLength(2) availableDays?: string;
+  @IsOptional() @IsBoolean() isAvailable?: boolean;
 }

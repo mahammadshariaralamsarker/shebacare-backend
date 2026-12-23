@@ -15,6 +15,7 @@ export class AppointmentsService {
   async create(patient: any, dto: CreateAppointmentDto) {
     const doctor = await this.prisma.doctorProfile.findUnique({ where: { id: dto.doctorId } });
     if (!doctor) throw new NotFoundException('Doctor not found');
+    if ((doctor as any).isAvailable === false) throw new BadRequestException('This doctor is not accepting new bookings right now');
 
     // Business rule: NO DOUBLE BOOKING.
     // The same doctor + date + time slot can have only one active booking.
@@ -117,5 +118,26 @@ export class AppointmentsService {
     await this.prisma.appointment.delete({ where: { id } });
     void this.mail.appointmentStatusChanged({ ...appt, status: 'CANCELLED' });
     return { message: 'Appointment deleted' };
+  }
+
+  // Doctor's private note on own appointment (admin too).
+  async updateDoctorNote(user: any, id: string, note: string) {
+    const appt = await this.getOwned(user, id);
+    if (user.role !== 'ADMIN' && appt.doctor.userId !== user.id) {
+      throw new ForbiddenException('Only the treating doctor can add a note');
+    }
+    return this.prisma.appointment.update({
+      where: { id }, data: { doctorNote: note.trim() || null } as any, include: appointmentInclude,
+    });
+  }
+
+  // Doctor sends a follow-up email to own patient.
+  async sendFollowup(user: any, id: string, kind: string) {
+    const appt = await this.getOwned(user, id);
+    if (user.role !== 'ADMIN' && appt.doctor.userId !== user.id) {
+      throw new ForbiddenException('Only the treating doctor can email this patient');
+    }
+    const result: any = await this.mail.followupReminder(appt, kind);
+    return { message: 'Follow-up email sent', dev: !!result?.dev };
   }
 }

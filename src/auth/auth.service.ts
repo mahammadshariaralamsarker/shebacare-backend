@@ -73,7 +73,7 @@ export class AuthService {
     return {
       message: this.mail.configured
         ? 'OTP sent to your email. It expires in 10 minutes.'
-        : 'OTP created. SMTP is not configured, so no real email was sent (dev mode: see server log).',
+        : 'OTP created. No mail provider is configured, so no real email was sent (dev mode: see server log).',
       email,
       expiresInSec: OTP_TTL_MS / 1000,
       mailQueued: this.mail.configured,

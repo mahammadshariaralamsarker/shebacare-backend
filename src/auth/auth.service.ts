@@ -65,20 +65,18 @@ export class AuthService {
       update: data,
       create: { email, purpose, ...data },
     });
-    const result = await this.mail.sendOtp(email, name, code, purpose);
-    if (this.mail.configured && !result.sent) {
-      throw new HttpException(
-        'Could not send the OTP email. Check SMTP settings in backend .env and try again.',
-        HttpStatus.BAD_GATEWAY,
-      );
-    }
+    // Send the mail in the BACKGROUND: SMTP (Gmail) can take many seconds or
+    // hang, and awaiting it here made the OTP request look frozen on the
+    // frontend. The code is already saved, so respond now; if delivery
+    // fails it is logged and the user can resend after the 60s gap.
+    void this.mail.sendOtp(email, name, code, purpose).catch(() => undefined);
     return {
       message: this.mail.configured
         ? 'OTP sent to your email. It expires in 10 minutes.'
         : 'OTP created. SMTP is not configured, so no real email was sent (dev mode: see server log).',
       email,
       expiresInSec: OTP_TTL_MS / 1000,
-      mailSent: result.sent,
+      mailQueued: this.mail.configured,
       // Local test only: SMTP missing + non-production. NEVER in production.
       ...(!this.mail.configured && process.env.NODE_ENV !== 'production' ? { devOtp: code } : {}),
     };

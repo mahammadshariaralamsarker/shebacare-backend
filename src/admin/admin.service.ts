@@ -273,7 +273,10 @@ export class AdminService {
   // ---- Doctor profiles: featured / approved flags ----
   doctors() {
     return this.prisma.doctorProfile.findMany({
-      include: { user: { select: { id: true, name: true, email: true, role: true, isBlocked: true } } },
+      include: {
+        user: { select: { id: true, name: true, email: true, phone: true, role: true, isBlocked: true } },
+        _count: { select: { appointments: true } },
+      },
       orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
     });
   }

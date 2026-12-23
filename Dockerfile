@@ -22,6 +22,12 @@ EXPOSE $PORT
 
 # On boot: sync DB schema, seed demo data, start API.
 # Render provides PORT; DATABASE_URL/DIRECT_URL etc. come from env vars.
-# db push / seed failures are logged but must not stop the API from booting
-# (a failed push previously left new columns missing and endpoints 500ing).
-CMD ["sh", "-c", "npx prisma db push || echo 'WARN: prisma db push failed, starting API anyway'; node prisma/seed.js || echo 'WARN: seed failed, starting API anyway'; node dist/main.js"]
+# DATABASE_URL is the Supabase TRANSACTION pooler (6543, pgbouncer) for the
+# running API; `prisma db push` must NOT go through it - it hangs there
+# (schema engine needs a session connection). So db push runs with
+# DATABASE_URL overridden to DIRECT_URL (session pooler, 5432) when set.
+# Both db push and seed are hard-capped with `timeout` and their failures
+# are logged but must never stop/delay the API from booting and binding PORT
+# (Render kills deploys that don't open a port; a hung push previously
+# blocked boot for 5+ minutes).
+CMD ["sh", "-c", "if [ -n \"$DIRECT_URL\" ]; then echo 'prisma db push via DIRECT_URL (session pooler)'; DATABASE_URL=\"$DIRECT_URL\" timeout 60 npx prisma db push --skip-generate || echo 'WARN: prisma db push failed/timed out after 60s, starting API anyway'; else echo 'WARN: DIRECT_URL not set, db push via DATABASE_URL'; timeout 60 npx prisma db push --skip-generate || echo 'WARN: prisma db push failed/timed out after 60s, starting API anyway'; fi; timeout 60 node prisma/seed.js || echo 'WARN: seed failed/timed out after 60s, starting API anyway'; exec node dist/main.js"]

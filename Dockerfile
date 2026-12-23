@@ -1,17 +1,25 @@
-FROM node:22-bookworm-slim
+# ShebaCare backend - NestJS + Prisma + PostgreSQL (Render Docker)
+FROM node:20-alpine
+
+# Prisma engines need OpenSSL on Alpine
+RUN apk add --no-cache openssl
 
 WORKDIR /app
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssl \
-    && rm -rf /var/lib/apt/lists/*
+# Install dependencies first (better layer caching)
+COPY package.json package-lock.json ./
+RUN npm ci
 
-COPY package*.json ./
-RUN npm ci --no-audit --no-fund
-
+# App source + Prisma schema
 COPY . .
+
+# Generate Prisma client, then compile NestJS to dist/
 RUN npx prisma generate && npm run build
 
-EXPOSE 5000
+ENV NODE_ENV=production
+ARG PORT=5000
+EXPOSE $PORT
 
-CMD ["node", "dist/main.js"]
+# On boot: sync DB schema, seed demo data, start API.
+# Render provides PORT; DATABASE_URL/DIRECT_URL etc. come from env vars.
+CMD ["sh", "-c", "npx prisma db push && node prisma/seed.js && node dist/main.js"]

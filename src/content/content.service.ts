@@ -26,6 +26,47 @@ export class ContentService {
     });
   }
 
+  // Public specialties derived from approved doctor profiles only, so the
+  // home page / filter list never shows a specialty with no bookable doctor.
+  async specialties() {
+    const grouped = await this.prisma.doctorProfile.groupBy({
+      by: ['specialty'],
+      where: { isApproved: true },
+      _count: { _all: true },
+    });
+    return grouped
+      .map((row) => ({ name: row.specialty, doctorCount: row._count._all }))
+      .sort((a, b) => b.doctorCount - a.doctorCount || a.name.localeCompare(b.name));
+  }
+
+  // Public aggregate counts for the home page. Counts only - no patient,
+  // doctor or appointment details leave the server here.
+  async stats() {
+    const [doctors, specialties, appointments, completedAppointments, offers, notices] =
+      await Promise.all([
+        this.prisma.doctorProfile.count({ where: { isApproved: true } }),
+        this.specialties(),
+        this.prisma.appointment.count({ where: { status: { not: 'CANCELLED' } } }),
+        this.prisma.appointment.count({ where: { status: 'COMPLETED' } }),
+        this.prisma.offer.count({
+          where: {
+            isActive: true,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          },
+        }),
+        this.prisma.notice.count({ where: { isActive: true } }),
+      ]);
+    return {
+      doctors,
+      specialties,
+      specialtiesCount: specialties.length,
+      appointments,
+      completedAppointments,
+      offers,
+      notices,
+    };
+  }
+
   // Check a promo code before booking so the UI can show the discount.
   // The real discount is computed again on the server at booking time
   // (appointments.service.ts) - this endpoint alone grants nothing.

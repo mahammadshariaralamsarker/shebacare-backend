@@ -9,6 +9,8 @@ export class ContentController {
 
   @Get('offers') offers() { return this.content.offers(); }
   @Get('notices') notices() { return this.content.notices(); }
+  @Get('stats') stats() { return this.content.stats(); }
+  @Get('specialties') specialties() { return this.content.specialties(); }
   @Post('offers/validate') validateOffer(@Body() dto: ValidateOfferDto) {
     return this.content.validateOffer(dto);
   }

@@ -7,7 +7,8 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 enum Role {
@@ -65,6 +66,12 @@ model Appointment {
   date            String            // "YYYY-MM-DD" - a calendar day, no timezone surprises
   timeSlot        String            // e.g. "10:00 AM"
   reason          String
+  patientName     String? // name given at booking (may differ from account name, e.g. booking for family)
+  phone           String? // contact number given at booking
+  age             Int?
+  gender          String? // Male / Female / Other
+  reference       String? // how they heard / referred by whom
+  address         String? // address / area
   status          AppointmentStatus @default(PENDING)
   paymentStatus   PaymentStatus     @default(UNPAID)
   stripeSessionId String?

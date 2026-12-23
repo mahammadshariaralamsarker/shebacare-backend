@@ -28,7 +28,14 @@ export class AppointmentsService {
     if (clash) throw new ConflictException('This time slot is already booked for this doctor');
 
     return this.prisma.appointment.create({
-      data: { patientId: patient.id, ...dto, status: 'PENDING', paymentStatus: 'UNPAID' },
+      data: {
+        patientId: patient.id, ...dto,
+        patientName: dto.patientName.trim(),
+        phone: dto.phone.trim(),
+        reference: dto.reference?.trim() || null,
+        address: dto.address?.trim() || null,
+        status: 'PENDING', paymentStatus: 'UNPAID',
+      },
       include: appointmentInclude,
     });
   }

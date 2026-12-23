@@ -114,7 +114,15 @@ export class AuthService {
   async requestRegisterOtp(dto: RequestOtpDto) {
     const email = this.norm(dto.email);
     const existing = await this.prisma.user.findUnique({ where: { email } });
-    if (existing) throw new ConflictException('Email already registered. Please login.');
+    if (existing) {
+      if (existing.googleId && !existing.passwordHash) {
+        throw new ConflictException({
+          code: 'GOOGLE_ACCOUNT',
+          message: 'This email already has a Google account. Please use Continue with Google to log in.',
+        });
+      }
+      throw new ConflictException('Email already registered. Please login.');
+    }
     return this.issueOtp(email, 'REGISTER', dto.name.trim(), {
       name: dto.name.trim(),
       passwordHash: await bcrypt.hash(dto.password, 10),
@@ -128,7 +136,15 @@ export class AuthService {
     const email = this.norm(dto.email);
     const row = await this.checkOtp(email, 'REGISTER', dto.code);
     const existing = await this.prisma.user.findUnique({ where: { email } });
-    if (existing) throw new ConflictException('Email already registered. Please login.');
+    if (existing) {
+      if (existing.googleId && !existing.passwordHash) {
+        throw new ConflictException({
+          code: 'GOOGLE_ACCOUNT',
+          message: 'This email already has a Google account. Please use Continue with Google to log in.',
+        });
+      }
+      throw new ConflictException('Email already registered. Please login.');
+    }
     const user = await this.prisma.user.create({
       data: {
         name: row.name || email,
@@ -173,7 +189,16 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { email: this.norm(dto.email) } });
     // Same message for "no user" and "wrong password" so attackers
     // cannot probe which emails are registered.
-    if (!user || !user.passwordHash) throw new UnauthorizedException('Invalid email or password');
+    if (!user) throw new UnauthorizedException('Invalid email or password');
+    if (!user.passwordHash && user.googleId) {
+      // Google-created account has no password: tell the user clearly and
+      // let the frontend highlight the Continue with Google button.
+      throw new UnauthorizedException({
+        code: 'GOOGLE_ACCOUNT',
+        message: 'This account was created with Google. Please use Continue with Google to log in.',
+      });
+    }
+    if (!user.passwordHash) throw new UnauthorizedException('Invalid email or password');
     const ok = await bcrypt.compare(dto.password, user.passwordHash);
     if (!ok) throw new UnauthorizedException('Invalid email or password');
     if (user.isBlocked) throw new UnauthorizedException('Your account is blocked by admin');
@@ -239,20 +264,34 @@ export class AuthService {
     const email = this.norm(payload.email);
 
     let user = await this.prisma.user.findUnique({ where: { email } });
+    let linkedExisting = false;
     if (!user) {
       // Google already verified this mailbox, so no OTP needed.
       user = await this.prisma.user.create({
         data: { name: payload.name || email, email, googleId: payload.sub, role: 'PATIENT', emailVerified: true },
       });
       void this.mail.welcome(user);
-    } else if (!user.googleId || !user.emailVerified) {
-      user = await this.prisma.user.update({
-        where: { id: user.id },
-        data: { googleId: payload.sub, emailVerified: true },
-      });
+    } else {
+      // Email already has a password account: do NOT create a duplicate.
+      // Link Google to that same account and log into it; password login
+      // keeps working too.
+      linkedExisting = !!user.passwordHash;
+      if (!user.googleId || !user.emailVerified) {
+        user = await this.prisma.user.update({
+          where: { id: user.id },
+          data: { googleId: payload.sub, emailVerified: true },
+        });
+      }
     }
     if (user.isBlocked) throw new UnauthorizedException('Your account is blocked by admin');
-    return { token: this.signToken(user), user: this.publicUser(user) };
+    return {
+      token: this.signToken(user),
+      user: this.publicUser(user),
+      linkedExisting,
+      message: linkedExisting
+        ? 'Google linked to your existing account. You can log in with Google or your password.'
+        : 'Logged in with Google.',
+    };
   }
 
   async me(userId: string) {

@@ -1,4 +1,4 @@
-import { Body, Controller, Headers, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Post, Req, UseGuards } from '@nestjs/common';
 import { PaymentsService } from './payments.service';
 import { CheckoutDto, VerifyDto } from './dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -9,6 +9,12 @@ import { CurrentUser } from '../auth/current-user.decorator';
 @Controller('api/payments')
 export class PaymentsController {
   constructor(private payments: PaymentsService) {}
+
+  // Any logged-in role; the service scopes rows to that role.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Get('my') my(@CurrentUser() user: any) {
+    return this.payments.my(user);
+  }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('PATIENT')

@@ -27,13 +27,30 @@ export class AppointmentsService {
     });
     if (clash) throw new ConflictException('This time slot is already booked for this doctor');
 
+    // Promo code: the discount is computed HERE from the offer row, never
+    // from a client-sent amount. No code = full fee.
+    const { promoCode, ...booking } = dto;
+    let amount = doctor.fee;
+    let discount = 0;
+    let appliedCode: string | null = null;
+    if (promoCode?.trim()) {
+      appliedCode = promoCode.trim().toUpperCase();
+      const offer = await this.prisma.offer.findUnique({ where: { code: appliedCode } });
+      if (!offer || !offer.isActive || (offer.expiresAt && offer.expiresAt <= new Date())) {
+        throw new BadRequestException('Invalid or expired promo code');
+      }
+      discount = Math.round((doctor.fee * offer.discountPercent) / 100);
+      amount = doctor.fee - discount;
+    }
+
     return this.prisma.appointment.create({
       data: {
-        patientId: patient.id, ...dto,
+        patientId: patient.id, ...booking,
         patientName: dto.patientName.trim(),
         phone: dto.phone.trim(),
         reference: dto.reference?.trim() || null,
         address: dto.address?.trim() || null,
+        amount, discount, promoCode: appliedCode,
         status: 'PENDING', paymentStatus: 'UNPAID',
       },
       include: appointmentInclude,

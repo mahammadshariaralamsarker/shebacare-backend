@@ -53,6 +53,8 @@ model DoctorProfile {
   experience    Int           // years of experience
   location      String        // chamber / hospital + area
   availableDays String        // e.g. "Sat, Sun, Mon, Wed"
+  isFeatured    Boolean       @default(false) // admin-picked: shown first in the public list
+  isApproved    Boolean       @default(true)  // admin can hide a profile from the public list
   createdAt     DateTime      @default(now())
   appointments  Appointment[]
 }
@@ -75,6 +77,12 @@ model Appointment {
   status          AppointmentStatus @default(PENDING)
   paymentStatus   PaymentStatus     @default(UNPAID)
   stripeSessionId String?
+  amount          Int?    // final payable in BDT after discount (null on old rows -> use doctor.fee)
+  discount        Int     @default(0) // BDT taken off by a promo code
+  promoCode       String? // offer code used at booking, stored uppercase
+  paymentMethod   String? // e.g. "stripe" once paid
+  paidAt          DateTime? // when payment was verified (null on old/unpaid rows)
+  refundStatus    String  @default("NONE") // NONE | REQUESTED | REFUNDED (admin-managed)
   createdAt       DateTime          @default(now())
 
   // NOTE: no @@unique([doctorId, date, timeSlot]) here on purpose.
@@ -84,4 +92,41 @@ model Appointment {
   // (see appointments.service.ts). Trade-off explained in the README.
   @@index([doctorId, date, timeSlot])
   @@index([patientId])
+}
+
+// Promo offers shown on the home page and usable at booking (promoCode).
+model Offer {
+  id              String    @id @default(cuid())
+  title           String
+  description     String?
+  code            String    @unique // stored uppercase, e.g. SHEBA20
+  discountPercent Int       // 1-90 (validated in the DTO)
+  expiresAt       DateTime? // null = no expiry
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+}
+
+// Announcement bar / notice-board items managed by admin.
+model Notice {
+  id        String   @id @default(cuid())
+  title     String
+  body      String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+model NewsletterSubscriber {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  createdAt DateTime @default(now())
+}
+
+model ContactMessage {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  phone     String?
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
 }

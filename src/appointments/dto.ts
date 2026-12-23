@@ -13,6 +13,7 @@ export class CreateAppointmentDto {
   @IsOptional() @IsIn(['Male', 'Female', 'Other']) gender?: string;
   @IsOptional() @IsString() @MaxLength(200) reference?: string; // how heard / referred by
   @IsOptional() @IsString() @MaxLength(300) address?: string; // address / area
+  @IsOptional() @IsString() @MaxLength(30) promoCode?: string; // offer code, e.g. SHEBA20
 }
 
 export class UpdateStatusDto {

@@ -16,7 +16,8 @@ export class DoctorsService {
     const search = (query.search || '').trim();
     const specialty = (query.specialty || '').trim();
 
-    const where: any = {};
+    // Public list shows admin-approved profiles only.
+    const where: any = { isApproved: true };
     if (specialty) where.specialty = { equals: specialty, mode: 'insensitive' };
     if (search) {
       where.OR = [
@@ -27,11 +28,13 @@ export class DoctorsService {
       ];
     }
 
-    const orderBy: any =
+    const sortBy: any =
       query.sort === 'fee_asc' ? { fee: 'asc' } :
       query.sort === 'fee_desc' ? { fee: 'desc' } :
       query.sort === 'experience' ? { experience: 'desc' } :
       { createdAt: 'desc' };
+    // Featured doctors always come first, then the requested sort.
+    const orderBy: any = [{ isFeatured: 'desc' }, sortBy];
 
     const [data, total] = await Promise.all([
       this.prisma.doctorProfile.findMany({

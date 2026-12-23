@@ -134,3 +134,80 @@ PATCH  /api/admin/users/:id/block    [ADMIN] { isBlocked }
 GET    /api/admin/payments           [ADMIN]
 GET    /api/admin/appointments       [ADMIN]
 ```
+
+## Upgrade: offers, notices, ledger, follow-ups, content
+
+New features on top of the original booking flow:
+
+- **Promo offers** — admin creates offers (`code`, `discountPercent` 1–90,
+  optional expiry). Patients see active offers on the home page, can check a
+  code before booking (`POST /api/offers/validate`), and pass `promoCode`
+  when booking. The discount is computed **on the server** from the doctor's
+  fee (`discount = round(fee × percent / 100)`, `amount = fee − discount`)
+  and stored on the appointment, so Stripe checkout charges the discounted
+  `amount`, never a client-sent number. An invalid/expired/inactive code
+  returns `400` and no appointment is created.
+- **Notices** — admin-managed announcements; the public endpoint returns
+  active ones only.
+- **Featured / approved doctors** — admin flags on each doctor profile.
+  The public doctor list returns `isApproved = true` profiles only, with
+  featured doctors first (then the requested sort).
+- **Payment tracking** — paying sets `paidAt`, `paymentMethod: "stripe"` and
+  freezes `amount` on the appointment. `GET /api/payments/my` gives each
+  role its own payment history + totals (patient: own, doctor: own
+  patients, admin: all).
+- **Admin ledger** — `GET /api/admin/ledger` returns income summary
+  (total / today / this month in Asia/Dhaka days, paid/unpaid counts,
+  refunded and pending amounts), per-doctor earnings, and every appointment
+  as a transaction row. Revenue counts the final payable `amount`
+  (falling back to the doctor's fee on older rows) for paid appointments,
+  excluding refunded ones. Refund state is admin-managed:
+  `PATCH /api/admin/appointments/:id/refund` with
+  `NONE | REQUESTED | REFUNDED` (this records the state; the actual money
+  movement in Stripe is done from the Stripe dashboard).
+- **Follow-ups** — `GET /api/admin/followups` returns tomorrow's upcoming
+  appointments, unpaid appointments, and the 30 most recent completed ones,
+  each with patient email/phone and doctor name. There is **no SMTP/mail
+  server** in this project: the admin frontend turns a row into a `mailto:`
+  link with a ready-made reminder/thank-you template, sent from the admin's
+  own mail app. Nothing is emailed automatically by the backend.
+- **Newsletter + contact** — public subscribe (idempotent by email) and
+  contact-form endpoints; admin reads subscribers/messages and marks
+  messages read.
+
+### New API list
+```
+GET    /api/offers                        [public] active, unexpired offers
+POST   /api/offers/validate               [public] { code } -> { valid, discountPercent, title, code } | 400
+GET    /api/notices                       [public] active notices
+POST   /api/newsletter                    [public] { email } (idempotent)
+POST   /api/contact                       [public] { name, email, phone?, message }
+POST   /api/appointments                  [PATIENT] ... + optional promoCode
+GET    /api/payments/my                   [token] role-scoped history + summary
+
+GET    /api/admin/ledger                  [ADMIN] summary + perDoctor + transactions
+PATCH  /api/admin/appointments/:id/refund [ADMIN] { refundStatus: NONE|REQUESTED|REFUNDED }
+GET    /api/admin/offers                  [ADMIN] all offers (incl. inactive/expired)
+POST   /api/admin/offers                  [ADMIN] { title, description?, code, discountPercent, expiresAt?, isActive? }
+PATCH  /api/admin/offers/:id              [ADMIN] partial update
+DELETE /api/admin/offers/:id              [ADMIN]
+GET    /api/admin/notices                 [ADMIN]
+POST   /api/admin/notices                 [ADMIN] { title, body, isActive? }
+PATCH  /api/admin/notices/:id             [ADMIN]
+DELETE /api/admin/notices/:id             [ADMIN]
+GET    /api/admin/doctors                 [ADMIN] profiles + user (incl. unapproved)
+PATCH  /api/admin/doctors/:id             [ADMIN] { isFeatured?, isApproved? }  (:id = DoctorProfile id)
+GET    /api/admin/followups               [ADMIN] { upcomingTomorrow, unpaid, completedFollowUp }
+GET    /api/admin/newsletter              [ADMIN] subscribers
+GET    /api/admin/contact-messages        [ADMIN]
+PATCH  /api/admin/contact-messages/:id/read [ADMIN]
+```
+
+### Database update for this upgrade
+All schema additions are optional/defaulted, so existing rows keep working:
+```bash
+npx prisma db push     # add new columns/tables (or: npx prisma migrate dev)
+npx prisma generate    # refresh the Prisma client
+npm run seed           # also seeds offers SHEBA20 / FIRST10 / HEALTH15 + notices (idempotent)
+npm run build
+```

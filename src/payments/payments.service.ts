@@ -17,8 +17,8 @@ export class PaymentsService {
   }
 
   // Step 1: create a Stripe Checkout session (sandbox). The amount comes
-  // from the doctor's fee in OUR database, never from the client - otherwise
-  // a patient could pay 1 taka for a 1000 taka visit.
+  // from OUR database (final payable after any promo discount), never from
+  // the client - otherwise a patient could pay 1 taka for a 1000 taka visit.
   async checkout(user: any, appointmentId: string) {
     const appt = await this.prisma.appointment.findUnique({
       where: { id: appointmentId },
@@ -29,6 +29,10 @@ export class PaymentsService {
     if (appt.status === 'CANCELLED') throw new BadRequestException('Cannot pay for a cancelled appointment');
     if (appt.paymentStatus === 'PAID') throw new BadRequestException('This appointment is already paid');
 
+    // Final payable: promo-discounted amount if set, else the doctor's fee
+    // (amount is null only on appointments booked before promo codes existed).
+    const amount = appt.amount ?? appt.doctor.fee;
+
     const clientUrl = (process.env.CLIENT_URL || 'http://localhost:3000').split(',')[0];
     const session = await this.stripe().checkout.sessions.create({
       mode: 'payment',
@@ -37,8 +41,12 @@ export class PaymentsService {
         quantity: 1,
         price_data: {
           currency: process.env.STRIPE_CURRENCY || 'bdt',
-          unit_amount: appt.doctor.fee * 100, // Stripe counts in smallest unit (poisha/cents)
-          product_data: { name: `Appointment with ${appt.doctor.user.name}`, description: `${appt.date} at ${appt.timeSlot}` },
+          unit_amount: amount * 100, // Stripe counts in smallest unit (poisha/cents)
+          product_data: {
+            name: `Appointment with ${appt.doctor.user.name}`,
+            description: `${appt.date} at ${appt.timeSlot}` +
+              (appt.promoCode ? ` (promo ${appt.promoCode}: -${appt.discount} BDT)` : ''),
+          },
         },
       }],
       // metadata links the Stripe session back to our appointment row.
@@ -52,7 +60,10 @@ export class PaymentsService {
   }
 
   private async markPaid(appointmentId: string, sessionId: string) {
-    const appt = await this.prisma.appointment.findUnique({ where: { id: appointmentId } });
+    const appt = await this.prisma.appointment.findUnique({
+      where: { id: appointmentId },
+      include: { doctor: { select: { fee: true } } },
+    });
     if (!appt) throw new NotFoundException('Appointment not found');
     if (appt.paymentStatus === 'PAID') return appt; // idempotent: verify/webhook may both fire
     return this.prisma.appointment.update({
@@ -60,10 +71,63 @@ export class PaymentsService {
       data: {
         paymentStatus: 'PAID',
         stripeSessionId: sessionId,
+        paidAt: new Date(),
+        paymentMethod: 'stripe',
+        amount: appt.amount ?? appt.doctor.fee, // freeze the payable amount on the row
         // Only move PENDING -> PAID; never overwrite APPROVED/COMPLETED.
         status: appt.status === 'PENDING' ? 'PAID' : appt.status,
       },
     });
+  }
+
+  // Payment history scoped to the caller: patient = own payments,
+  // doctor = payments from own patients, admin = everything.
+  async my(user: any) {
+    const where: any =
+      user.role === 'ADMIN' ? {} :
+      user.role === 'DOCTOR' ? { doctor: { userId: user.id } } :
+      { patientId: user.id };
+    const rows = await this.prisma.appointment.findMany({
+      where,
+      include: {
+        doctor: { include: { user: { select: { id: true, name: true, email: true } } } },
+        patient: { select: { id: true, name: true, email: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    const transactions = rows.map((a) => ({
+      id: a.id,
+      patient: a.patient,
+      patientName: a.patientName,
+      phone: a.phone,
+      doctor: { id: a.doctor.id, name: a.doctor.user.name, specialty: a.doctor.specialty, fee: a.doctor.fee },
+      date: a.date,
+      timeSlot: a.timeSlot,
+      status: a.status,
+      amount: a.amount ?? a.doctor.fee,
+      discount: a.discount,
+      promoCode: a.promoCode,
+      paymentStatus: a.paymentStatus,
+      paymentMethod: a.paymentMethod,
+      paidAt: a.paidAt,
+      refundStatus: a.refundStatus,
+      createdAt: a.createdAt,
+    }));
+    const paid = transactions.filter((t) => t.paymentStatus === 'PAID' && t.refundStatus !== 'REFUNDED');
+    const totalPaid = paid.reduce((sum, t) => sum + t.amount, 0);
+    return {
+      summary: {
+        totalPaid,
+        // Same money seen from the receiving side (doctor/admin views).
+        totalEarnings: totalPaid,
+        refundedAmount: transactions
+          .filter((t) => t.refundStatus === 'REFUNDED')
+          .reduce((sum, t) => sum + t.amount, 0),
+        count: transactions.length,
+        paidCount: transactions.filter((t) => t.paymentStatus === 'PAID').length,
+      },
+      transactions,
+    };
   }
 
   // Step 2: after Stripe redirects back, verify ON THE SERVER.

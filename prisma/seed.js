@@ -36,7 +36,29 @@ async function main() {
       create: { userId: user.id, ...profile },
     });
   }
-  console.log('Seed done: admin@sheba.test / doctor@sheba.test / patient@sheba.test');
+  // Promo offers (upserted by code, so re-running never duplicates them).
+  const offers = [
+    { code: 'SHEBA20', title: '20% off your first booking', description: 'Use SHEBA20 at booking and get 20% off the consultation fee.', discountPercent: 20 },
+    { code: 'FIRST10', title: '10% welcome discount', description: 'New here? Use FIRST10 for 10% off any doctor visit.', discountPercent: 10 },
+    { code: 'HEALTH15', title: '15% health-check offer', description: 'Use HEALTH15 for 15% off your consultation fee.', discountPercent: 15 },
+  ];
+  for (const o of offers) {
+    const data = { ...o, isActive: true, expiresAt: new Date('2027-12-31T23:59:59.000Z') };
+    await prisma.offer.upsert({ where: { code: o.code }, update: data, create: data });
+  }
+
+  // Notices (created once by title; admin edits are not overwritten).
+  const notices = [
+    { title: 'Welcome to ShebaCare', body: 'Book a doctor appointment online, pay securely with card, and track your visit from your dashboard.' },
+    { title: 'Promo codes are live', body: 'Try SHEBA20 for 20% off your consultation fee. Enter the code while booking.' },
+    { title: 'Please arrive 10 minutes early', body: 'Reach the chamber 10 minutes before your slot and bring your previous reports if you have any.' },
+  ];
+  for (const n of notices) {
+    const existing = await prisma.notice.findFirst({ where: { title: n.title } });
+    if (!existing) await prisma.notice.create({ data: { ...n, isActive: true } });
+  }
+
+  console.log('Seed done: admin@sheba.test / doctor@sheba.test / patient@sheba.test + offers SHEBA20/FIRST10/HEALTH15 + notices');
 }
 
 main()

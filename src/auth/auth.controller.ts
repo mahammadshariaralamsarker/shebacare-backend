@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Post, UseGuards } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import {
   ForgotPasswordDto, GoogleDto, LoginDto, RegisterDto, RequestOtpDto,
-  ResendOtpDto, ResetPasswordDto, VerifyOtpDto,
+  ResendOtpDto, ResetPasswordDto, VerifyOtpDto, UpdateProfileDto, ChangePasswordDto,
 } from './dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { CurrentUser } from './current-user.decorator';
@@ -36,4 +36,15 @@ export class AuthController {
 
   @UseGuards(JwtAuthGuard)
   @Get('me') me(@CurrentUser() user: any) { return this.auth.me(user.id); }
+
+  // Website account area (patient profile / password), all roles allowed.
+  @UseGuards(JwtAuthGuard)
+  @Patch('profile') updateProfile(@CurrentUser() user: any, @Body() dto: UpdateProfileDto) {
+    return this.auth.updateProfile(user.id, dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('change-password') changePassword(@CurrentUser() user: any, @Body() dto: ChangePasswordDto) {
+    return this.auth.changePassword(user.id, dto);
+  }
 }

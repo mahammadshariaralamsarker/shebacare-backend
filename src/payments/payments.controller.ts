@@ -4,6 +4,7 @@ import { CheckoutDto, VerifyDto } from './dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { Public } from '../auth/public.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 
 @Controller('api/payments')
@@ -30,6 +31,7 @@ export class PaymentsController {
 
   // No JWT here: Stripe's server calls this. Trust comes from the
   // signature check inside the service, not from a user token.
+  @Public()
   @Post('webhook') webhook(@Req() req: any, @Headers('stripe-signature') signature: string) {
     return this.payments.webhook(req.rawBody, signature);
   }

@@ -1,6 +1,8 @@
 import { Controller, Get } from '@nestjs/common';
+import { Public } from './auth/public.decorator';
 
 // Simple health check so deployment platforms / reviewers can ping the API.
+@Public()
 @Controller()
 export class AppController {
   @Get('health')

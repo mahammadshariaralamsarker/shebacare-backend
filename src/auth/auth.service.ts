@@ -5,7 +5,7 @@ import { randomInt } from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
-import { ForgotPasswordDto, GoogleDto, LoginDto, RegisterDto, RequestOtpDto, ResendOtpDto, ResetPasswordDto, VerifyOtpDto } from './dto';
+import { ForgotPasswordDto, GoogleDto, LoginDto, RegisterDto, RequestOtpDto, ResendOtpDto, ResetPasswordDto, VerifyOtpDto, UpdateProfileDto, ChangePasswordDto } from './dto';
 
 const OTP_TTL_MS = 10 * 60 * 1000; // code valid 10 minutes
 const RESEND_GAP_MS = 60 * 1000; // one OTP mail per minute per email+purpose
@@ -262,5 +262,37 @@ export class AuthService {
     });
     if (!user) throw new UnauthorizedException('User not found');
     return { ...this.publicUser(user), doctorProfile: user.doctorProfile };
+  }
+
+  // PATCH /api/auth/profile — patient (any logged-in user) updates own
+  // name/phone. Email/role can never be changed here.
+  async updateProfile(userId: string, dto: UpdateProfileDto) {
+    const data: any = {};
+    if (dto.name !== undefined) data.name = dto.name.trim();
+    if (dto.phone !== undefined) data.phone = dto.phone.trim() || null;
+    if (!Object.keys(data).length) throw new BadRequestException('Nothing to update');
+    const user = await this.prisma.user.update({ where: { id: userId }, data });
+    return { user: this.publicUser(user), message: 'Profile updated' };
+  }
+
+  // POST /api/auth/change-password — verify current password (bcrypt)
+  // before setting the new one; mail a notice afterwards.
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException('User not found');
+    if (!user.passwordHash) {
+      throw new BadRequestException('This account uses Google login and has no password. Use Forgot Password to set one.');
+    }
+    const ok = await bcrypt.compare(dto.currentPassword, user.passwordHash);
+    if (!ok) throw new UnauthorizedException('Current password is incorrect');
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException('New password must be different from the current password');
+    }
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash: await bcrypt.hash(dto.newPassword, 10) },
+    });
+    void this.mail.passwordChanged(user);
+    return { message: 'Password changed successfully' };
   }
 }

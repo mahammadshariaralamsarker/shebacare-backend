@@ -4,6 +4,7 @@ import { CreateDoctorDto, UpdateDoctorDto } from './dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { Public } from '../auth/public.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 
 @Controller('api/doctors')
@@ -11,7 +12,9 @@ export class DoctorsController {
   constructor(private doctors: DoctorsService) {}
 
   // Public browsing: anyone can search doctors before logging in.
+  @Public()
   @Get() findAll(@Query() query: any) { return this.doctors.findAll(query); }
+  @Public()
   @Get(':id') findOne(@Param('id') id: string) { return this.doctors.findOne(id); }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

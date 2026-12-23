@@ -1,8 +1,11 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Public } from '../auth/public.decorator';
+import { RateLimitGuard } from '../auth/rate-limit.guard';
 import { ContentService } from './content.service';
 import { ContactDto, NewsletterDto, ValidateOfferDto } from './dto';
 
 // Public routes (no token): home-page offers/notices, newsletter, contact.
+@Public()
 @Controller('api')
 export class ContentController {
   constructor(private content: ContentService) {}
@@ -14,9 +17,11 @@ export class ContentController {
   @Post('offers/validate') validateOffer(@Body() dto: ValidateOfferDto) {
     return this.content.validateOffer(dto);
   }
+  @UseGuards(RateLimitGuard)
   @Post('newsletter') newsletter(@Body() dto: NewsletterDto) {
     return this.content.newsletter(dto);
   }
+  @UseGuards(RateLimitGuard)
   @Post('contact') contact(@Body() dto: ContactDto) {
     return this.content.contact(dto);
   }

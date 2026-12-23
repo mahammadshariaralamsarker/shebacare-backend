@@ -44,3 +44,13 @@ export class GoogleDto {
   @IsOptional() @IsString() idToken?: string;
   @IsOptional() @IsString() credential?: string;
 }
+
+export class UpdateProfileDto {
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(100) name?: string;
+  @IsOptional() @IsString() @MaxLength(30) phone?: string;
+}
+
+export class ChangePasswordDto {
+  @IsString() currentPassword: string;
+  @IsString() @MinLength(6) @MaxLength(100) newPassword: string;
+}

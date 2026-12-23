@@ -54,15 +54,15 @@ export class AdminService {
   constructor(private prisma: PrismaService, private mail: MailService) {}
 
   async stats() {
-    const [totalUsers, patients, doctors, admins, totalAppointments, paidAppointments] = await Promise.all([
+    const [totalUsers, patients, doctors, admins, totalAppointments, paidAppointments, byStatus] = await Promise.all([
       this.prisma.user.count(),
       this.prisma.user.count({ where: { role: 'PATIENT' } }),
       this.prisma.doctorProfile.count(),
       this.prisma.user.count({ where: { role: 'ADMIN' } }),
       this.prisma.appointment.count(),
-      this.prisma.appointment.findMany({ where: { paymentStatus: 'PAID' }, include: { doctor: { select: { fee: true } } } }),
+      this.prisma.appointment.findMany({ where: { paymentStatus: 'PAID' }, select: { amount: true, paymentStatus: true, refundStatus: true, doctor: { select: { fee: true } } } }),
+      this.prisma.appointment.groupBy({ by: ['status'], _count: true }),
     ]);
-    const byStatus = await this.prisma.appointment.groupBy({ by: ['status'], _count: true });
     return {
       totalUsers, patients, doctors, admins, totalAppointments,
       paidAppointments: paidAppointments.length,
@@ -116,7 +116,7 @@ export class AdminService {
         this.prisma.appointment.count({ where: { ...where, status: { in: ['PENDING', 'PAID'] } } }),
         this.prisma.appointment.count({ where: { ...where, status: 'APPROVED' } }),
         this.prisma.appointment.count({ where: { ...where, status: 'COMPLETED' } }),
-        this.prisma.appointment.findMany({ where: { ...where, paymentStatus: 'PAID' }, include: { doctor: { select: { fee: true } } } }),
+        this.prisma.appointment.findMany({ where: { ...where, paymentStatus: 'PAID' }, select: { amount: true, paymentStatus: true, refundStatus: true, doctor: { select: { fee: true } } } }),
       ]);
       return { role: 'DOCTOR', totalAppointments: total, pending, approved, completed,
                totalEarnings: paid.filter(isIncome).reduce((s, a) => s + payable(a), 0) };
@@ -136,7 +136,7 @@ export class AdminService {
   async ledger() {
     const [rows, doctorProfiles] = await Promise.all([
       this.prisma.appointment.findMany({ include: appointmentInclude, orderBy: { createdAt: 'desc' } }),
-      this.prisma.doctorProfile.findMany({ include: { user: { select: { name: true } } } }),
+      this.prisma.doctorProfile.findMany({ select: { id: true, specialty: true, fee: true, user: { select: { name: true } } } }),
     ]);
 
     const today = dhakaDay(new Date());

@@ -11,6 +11,14 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
   // CSP off so Swagger UI assets/inline scripts can load at /api/docs.
   app.use(helmet({ contentSecurityPolicy: false }));
+  // Public read-only data changes rarely: let browsers/CDN reuse it briefly
+  // (stale-while-revalidate) instead of hitting Render + Supabase every time.
+  app.use((req: any, res: any, next: any) => {
+    if (req.method === 'GET' && /^\/api\/(doctors|stats|offers|notices|specialties)(\?|$)/.test(req.url)) {
+      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+    }
+    next();
+  });
   (app.getHttpAdapter().getInstance() as any).set?.('trust proxy', 1);
 
   // The Next.js frontend runs on another origin, so allow it explicitly.

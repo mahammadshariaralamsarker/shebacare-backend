@@ -60,6 +60,9 @@ model DoctorProfile {
   isAvailable   Boolean       @default(true)  // doctor-controlled: accepting new bookings
   createdAt     DateTime      @default(now())
   appointments  Appointment[]
+
+  @@index([isApproved, isFeatured, createdAt])
+  @@index([specialty])
 }
 
 model Appointment {
@@ -95,6 +98,10 @@ model Appointment {
   // non-cancelled appointment for the same doctor+date+slot before creating
   // (see appointments.service.ts). Trade-off explained in the README.
   @@index([doctorId, date, timeSlot])
+  @@index([status, paymentStatus])
+  @@index([patientId, createdAt])
+  @@index([doctorId, status])
+  @@index([createdAt])
   @@index([patientId])
 }
 

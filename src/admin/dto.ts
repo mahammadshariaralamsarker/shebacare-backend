@@ -1,5 +1,10 @@
 import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
+export class SendFollowupsDto {
+  // Which follow-up list to email; default = tomorrow's reminders.
+  @IsOptional() @IsIn(['upcoming', 'unpaid', 'completed', 'all']) kind?: string;
+}
+
 export class UpdateRoleDto { @IsIn(['PATIENT', 'DOCTOR', 'ADMIN']) role: string; }
 export class UpdateBlockDto { @IsBoolean() isBlocked: boolean; }
 

@@ -1,10 +1,11 @@
 import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import Stripe from 'stripe';
 import { PrismaService } from '../prisma/prisma.service';
+import { MailService } from '../mail/mail.service';
 
 @Injectable()
 export class PaymentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private mail: MailService) {}
 
   private stripe(): Stripe {
     if (!process.env.STRIPE_SECRET_KEY) {
@@ -62,11 +63,14 @@ export class PaymentsService {
   private async markPaid(appointmentId: string, sessionId: string) {
     const appt = await this.prisma.appointment.findUnique({
       where: { id: appointmentId },
-      include: { doctor: { select: { fee: true } } },
+      include: {
+        doctor: { select: { fee: true, specialty: true, user: { select: { name: true, email: true } } } },
+        patient: { select: { name: true, email: true } },
+      },
     });
     if (!appt) throw new NotFoundException('Appointment not found');
     if (appt.paymentStatus === 'PAID') return appt; // idempotent: verify/webhook may both fire
-    return this.prisma.appointment.update({
+    const updated = await this.prisma.appointment.update({
       where: { id: appointmentId },
       data: {
         paymentStatus: 'PAID',
@@ -77,7 +81,14 @@ export class PaymentsService {
         // Only move PENDING -> PAID; never overwrite APPROVED/COMPLETED.
         status: appt.status === 'PENDING' ? 'PAID' : appt.status,
       },
+      include: {
+        doctor: { select: { fee: true, specialty: true, user: { select: { name: true, email: true } } } },
+        patient: { select: { name: true, email: true } },
+      },
     });
+    // Only on the real UNPAID -> PAID transition (idempotent above).
+    void this.mail.paymentSuccess(updated);
+    return updated;
   }
 
   // Payment history scoped to the caller: patient = own payments,

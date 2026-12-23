@@ -1,12 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateNoticeDto, CreateOfferDto, UpdateDoctorFlagsDto, UpdateNoticeDto, UpdateOfferDto } from './dto';
+import { MailService } from '../mail/mail.service';
 
 const appointmentInclude = {
   doctor: { include: { user: { select: { id: true, name: true, email: true } } } },
   patient: { select: { id: true, name: true, email: true } },
 };
-const safeUser = { id: true, name: true, email: true, role: true, isBlocked: true, createdAt: true } as const;
+const safeUser = { id: true, name: true, email: true, phone: true, emailVerified: true, role: true, isBlocked: true, createdAt: true } as const;
 
 // Final payable for a row: promo-discounted amount, or the doctor's fee on
 // rows booked before promo codes existed (amount is null there).
@@ -50,7 +51,7 @@ function transactionRow(a: any) {
 
 @Injectable()
 export class AdminService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private mail: MailService) {}
 
   async stats() {
     const [totalUsers, patients, doctors, admins, totalAppointments, paidAppointments] = await Promise.all([
@@ -294,9 +295,9 @@ export class AdminService {
   }
 
   // ---- Follow-up lists for reminder mail / calls ----
-  // No SMTP in this project: the admin UI turns each row into a mailto:
-  // link with a ready template (patient email + phone are in every row).
-  async followups() {
+  // Real SMTP mail now: POST /api/admin/followups/send emails patients.
+  // (The admin UI mailto: template still works as a manual fallback.)
+  private async followupsRaw() {
     const [upcomingTomorrow, unpaid, completedFollowUp] = await Promise.all([
       this.prisma.appointment.findMany({
         where: { date: dhakaTomorrow(), status: { in: ['PENDING', 'PAID', 'APPROVED'] } },
@@ -315,10 +316,45 @@ export class AdminService {
         take: 30,
       }),
     ]);
+    return { upcomingTomorrow, unpaid, completedFollowUp };
+  }
+
+  async followups() {
+    const raw = await this.followupsRaw();
     return {
-      upcomingTomorrow: upcomingTomorrow.map(transactionRow),
-      unpaid: unpaid.map(transactionRow),
-      completedFollowUp: completedFollowUp.map(transactionRow),
+      upcomingTomorrow: raw.upcomingTomorrow.map(transactionRow),
+      unpaid: raw.unpaid.map(transactionRow),
+      completedFollowUp: raw.completedFollowUp.map(transactionRow),
+    };
+  }
+
+  // Admin trigger: actually email follow-up reminders (real SMTP mail,
+  // not mailto). kind: upcoming (tomorrow) | unpaid | completed | all.
+  async sendFollowups(kind = 'upcoming') {
+    const lists = await this.followupsRaw();
+    const jobs: { appt: any; kind: string }[] = [];
+    if (kind === 'upcoming' || kind === 'all') lists.upcomingTomorrow.forEach((a: any) => jobs.push({ appt: a, kind: 'upcoming' }));
+    if (kind === 'unpaid' || kind === 'all') lists.unpaid.forEach((a: any) => jobs.push({ appt: a, kind: 'unpaid' }));
+    if (kind === 'completed' || kind === 'all') lists.completedFollowUp.forEach((a: any) => jobs.push({ appt: a, kind: 'completed' }));
+    let sent = 0;
+    let dev = 0;
+    let failed = 0;
+    for (const j of jobs) {
+      const r = await this.mail.followupReminder(j.appt, j.kind);
+      if (r.sent) sent++;
+      else if (r.dev) dev++;
+      else failed++;
+    }
+    return {
+      kind,
+      total: jobs.length,
+      sent,
+      devLogged: dev, // SMTP not configured: logged only, not emailed
+      failed,
+      mailConfigured: this.mail.configured,
+      message: this.mail.configured
+        ? `Follow-up mail sent to ${sent}/${jobs.length} patient(s).`
+        : 'SMTP not configured in backend .env, so no real email was sent (dev log only).',
     };
   }
 

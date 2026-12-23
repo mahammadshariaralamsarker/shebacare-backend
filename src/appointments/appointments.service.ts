@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateAppointmentDto } from './dto';
+import { MailService } from '../mail/mail.service';
 
 const appointmentInclude = {
   doctor: { include: { user: { select: { id: true, name: true, email: true } } } },
@@ -9,7 +10,7 @@ const appointmentInclude = {
 
 @Injectable()
 export class AppointmentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private mail: MailService) {}
 
   async create(patient: any, dto: CreateAppointmentDto) {
     const doctor = await this.prisma.doctorProfile.findUnique({ where: { id: dto.doctorId } });
@@ -43,7 +44,7 @@ export class AppointmentsService {
       amount = doctor.fee - discount;
     }
 
-    return this.prisma.appointment.create({
+    const created = await this.prisma.appointment.create({
       data: {
         patientId: patient.id, ...booking,
         patientName: dto.patientName.trim(),
@@ -55,6 +56,9 @@ export class AppointmentsService {
       },
       include: appointmentInclude,
     });
+    // Mail patient + doctor (fire-and-forget: mail never blocks booking).
+    void this.mail.appointmentBooked(created);
+    return created;
   }
 
   // Role-aware list: patient sees own, doctor sees own patients, admin sees all.
@@ -101,14 +105,17 @@ export class AppointmentsService {
       throw new BadRequestException('Only an approved/paid appointment can be completed');
     }
 
-    return this.prisma.appointment.update({
+    const updated = await this.prisma.appointment.update({
       where: { id }, data: { status: status as any }, include: appointmentInclude,
     });
+    void this.mail.appointmentStatusChanged(updated);
+    return updated;
   }
 
   async remove(user: any, id: string) {
-    await this.getOwned(user, id);
+    const appt = await this.getOwned(user, id);
     await this.prisma.appointment.delete({ where: { id } });
+    void this.mail.appointmentStatusChanged({ ...appt, status: 'CANCELLED' });
     return { message: 'Appointment deleted' };
   }
 }

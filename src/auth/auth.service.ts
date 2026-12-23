@@ -1,17 +1,27 @@
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
+import { randomInt } from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../prisma/prisma.service';
-import { GoogleDto, LoginDto, RegisterDto } from './dto';
+import { MailService } from '../mail/mail.service';
+import { ForgotPasswordDto, GoogleDto, LoginDto, RegisterDto, RequestOtpDto, ResendOtpDto, ResetPasswordDto, VerifyOtpDto } from './dto';
+
+const OTP_TTL_MS = 10 * 60 * 1000; // code valid 10 minutes
+const RESEND_GAP_MS = 60 * 1000; // one OTP mail per minute per email+purpose
+const MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class AuthService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private mail: MailService) {}
 
   // Never send passwordHash / googleId to the client.
   private publicUser(user: any) {
-    return { id: user.id, name: user.name, email: user.email, role: user.role, isBlocked: user.isBlocked, createdAt: user.createdAt };
+    return {
+      id: user.id, name: user.name, email: user.email, phone: user.phone ?? null,
+      role: user.role, emailVerified: !!user.emailVerified,
+      isBlocked: user.isBlocked, createdAt: user.createdAt,
+    };
   }
 
   private signToken(user: any) {
@@ -23,25 +33,190 @@ export class AuthService {
     );
   }
 
-  async register(dto: RegisterDto) {
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (existing) throw new ConflictException('Email already registered');
-    const passwordHash = await bcrypt.hash(dto.password, 10);
-    const user = await this.prisma.user.create({
-      data: { name: dto.name, email: dto.email, passwordHash, role: dto.role || 'PATIENT' },
+  private norm(email: string) {
+    return email.trim().toLowerCase();
+  }
+
+  // Create/refresh an OTP row and email the code. Only the bcrypt hash of the
+  // code is stored. Rate limit: one mail per 60s per email+purpose.
+  private async issueOtp(email: string, purpose: 'REGISTER' | 'RESET', name: string, pending: any = {}) {
+    const existing = await this.prisma.otpCode.findUnique({
+      where: { email_purpose: { email, purpose } },
     });
+    if (existing) {
+      const waitMs = RESEND_GAP_MS - (Date.now() - existing.lastSentAt.getTime());
+      if (waitMs > 0) {
+        throw new HttpException(
+          `Please wait ${Math.ceil(waitMs / 1000)}s before requesting another code`,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
+    const code = String(randomInt(100000, 1000000)); // 6 digits, crypto-random
+    const data = {
+      codeHash: await bcrypt.hash(code, 10),
+      attempts: 0,
+      expiresAt: new Date(Date.now() + OTP_TTL_MS),
+      lastSentAt: new Date(),
+      ...pending,
+    };
+    await this.prisma.otpCode.upsert({
+      where: { email_purpose: { email, purpose } },
+      update: data,
+      create: { email, purpose, ...data },
+    });
+    const result = await this.mail.sendOtp(email, name, code, purpose);
+    if (this.mail.configured && !result.sent) {
+      throw new HttpException(
+        'Could not send the OTP email. Check SMTP settings in backend .env and try again.',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+    return {
+      message: this.mail.configured
+        ? 'OTP sent to your email. It expires in 10 minutes.'
+        : 'OTP created. SMTP is not configured, so no real email was sent (dev mode: see server log).',
+      email,
+      expiresInSec: OTP_TTL_MS / 1000,
+      mailSent: result.sent,
+      // Local test only: SMTP missing + non-production. NEVER in production.
+      ...(!this.mail.configured && process.env.NODE_ENV !== 'production' ? { devOtp: code } : {}),
+    };
+  }
+
+  // Check a submitted code: expiry, attempt limit, hash compare.
+  private async checkOtp(email: string, purpose: 'REGISTER' | 'RESET', code: string) {
+    const row = await this.prisma.otpCode.findUnique({
+      where: { email_purpose: { email, purpose } },
+    });
+    if (!row) throw new BadRequestException('No OTP requested for this email. Request a new code first.');
+    if (row.expiresAt <= new Date()) {
+      await this.prisma.otpCode.delete({ where: { id: row.id } });
+      throw new BadRequestException('OTP expired. Request a new code.');
+    }
+    if (row.attempts >= MAX_ATTEMPTS) {
+      await this.prisma.otpCode.delete({ where: { id: row.id } });
+      throw new HttpException('Too many wrong attempts. Request a new code.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const ok = await bcrypt.compare(code, row.codeHash);
+    if (!ok) {
+      await this.prisma.otpCode.update({ where: { id: row.id }, data: { attempts: row.attempts + 1 } });
+      throw new BadRequestException(
+        `Wrong OTP code. ${MAX_ATTEMPTS - row.attempts - 1} attempt(s) left.`,
+      );
+    }
+    return row;
+  }
+
+  // ---- OTP-verified registration ----
+  // Step 1: validate, stash pending registration in OtpCode, email the code.
+  // No User row exists until the code is verified in step 2.
+  async requestRegisterOtp(dto: RequestOtpDto) {
+    const email = this.norm(dto.email);
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) throw new ConflictException('Email already registered. Please login.');
+    return this.issueOtp(email, 'REGISTER', dto.name.trim(), {
+      name: dto.name.trim(),
+      passwordHash: await bcrypt.hash(dto.password, 10),
+      phone: dto.phone?.trim() || null,
+      role: dto.role || 'PATIENT',
+    });
+  }
+
+  // Step 2: verify code -> create the real user (emailVerified) -> JWT + welcome mail.
+  async verifyRegisterOtp(dto: VerifyOtpDto) {
+    const email = this.norm(dto.email);
+    const row = await this.checkOtp(email, 'REGISTER', dto.code);
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) throw new ConflictException('Email already registered. Please login.');
+    const user = await this.prisma.user.create({
+      data: {
+        name: row.name || email,
+        email,
+        passwordHash: row.passwordHash,
+        phone: row.phone,
+        role: row.role || 'PATIENT',
+        emailVerified: true,
+      },
+    });
+    await this.prisma.otpCode.delete({ where: { id: row.id } });
+    void this.mail.welcome(user);
     return { token: this.signToken(user), user: this.publicUser(user) };
   }
 
+  // Resend: REGISTER needs a pending registration; RESET stays generic.
+  async resendOtp(dto: ResendOtpDto) {
+    const email = this.norm(dto.email);
+    const purpose = dto.purpose || 'REGISTER';
+    const row = await this.prisma.otpCode.findUnique({
+      where: { email_purpose: { email, purpose } },
+    });
+    if (!row) {
+      if (purpose === 'REGISTER') {
+        throw new BadRequestException('No pending registration for this email. Fill the register form first.');
+      }
+      return { message: 'If an account exists for this email, an OTP was sent.', email };
+    }
+    // Keep pending registration data, only the code changes.
+    return this.issueOtp(email, purpose, row.name || '', {
+      name: row.name, passwordHash: row.passwordHash, phone: row.phone, role: row.role,
+    });
+  }
+
+  // Deprecated direct register: now just starts the OTP flow (no token).
+  // Kept so old clients get a clear OTP response instead of a silent account.
+  async register(dto: RegisterDto) {
+    return this.requestRegisterOtp(dto);
+  }
+
   async login(dto: LoginDto) {
-    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const user = await this.prisma.user.findUnique({ where: { email: this.norm(dto.email) } });
     // Same message for "no user" and "wrong password" so attackers
     // cannot probe which emails are registered.
     if (!user || !user.passwordHash) throw new UnauthorizedException('Invalid email or password');
     const ok = await bcrypt.compare(dto.password, user.passwordHash);
     if (!ok) throw new UnauthorizedException('Invalid email or password');
     if (user.isBlocked) throw new UnauthorizedException('Your account is blocked by admin');
+    if (!user.emailVerified) {
+      throw new UnauthorizedException(
+        'Email not verified. Register again to get an OTP, or use Forgot password to verify by OTP.',
+      );
+    }
     return { token: this.signToken(user), user: this.publicUser(user) };
+  }
+
+  // ---- Forgot / reset password by OTP ----
+  // Always the same generic response, so emails cannot be probed.
+  async forgotPassword(dto: ForgotPasswordDto) {
+    const email = this.norm(dto.email);
+    const generic = { message: 'If an account exists for this email, an OTP was sent.', email };
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user || !user.passwordHash || user.isBlocked) return generic;
+    try {
+      const issued = await this.issueOtp(email, 'RESET', user.name);
+      // devOtp only ever appears in local dev without SMTP (see issueOtp).
+      return { ...generic, ...(issued.devOtp ? { devOtp: issued.devOtp } : {}) };
+    } catch (e: any) {
+      if (e?.status === HttpStatus.TOO_MANY_REQUESTS) return generic; // rate-limited: stay generic
+      throw e;
+    }
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    const email = this.norm(dto.email);
+    const row = await this.checkOtp(email, 'RESET', dto.code);
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user) throw new BadRequestException('Account not found');
+    const updated = await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: await bcrypt.hash(dto.newPassword, 10),
+        emailVerified: true, // OTP proved the mailbox is theirs
+      },
+    });
+    await this.prisma.otpCode.delete({ where: { id: row.id } });
+    void this.mail.passwordChanged(updated);
+    return { message: 'Password reset successful. Please login with your new password.' };
   }
 
   async google(dto: GoogleDto) {
@@ -61,14 +236,20 @@ export class AuthService {
       throw new UnauthorizedException('Invalid Google token');
     }
     if (!payload?.email) throw new UnauthorizedException('Google account has no email');
+    const email = this.norm(payload.email);
 
-    let user = await this.prisma.user.findUnique({ where: { email: payload.email } });
+    let user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) {
+      // Google already verified this mailbox, so no OTP needed.
       user = await this.prisma.user.create({
-        data: { name: payload.name || payload.email, email: payload.email, googleId: payload.sub, role: 'PATIENT' },
+        data: { name: payload.name || email, email, googleId: payload.sub, role: 'PATIENT', emailVerified: true },
       });
-    } else if (!user.googleId) {
-      user = await this.prisma.user.update({ where: { id: user.id }, data: { googleId: payload.sub } });
+      void this.mail.welcome(user);
+    } else if (!user.googleId || !user.emailVerified) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { googleId: payload.sub, emailVerified: true },
+      });
     }
     if (user.isBlocked) throw new UnauthorizedException('Your account is blocked by admin');
     return { token: this.signToken(user), user: this.publicUser(user) };

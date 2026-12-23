@@ -37,6 +37,8 @@ model User {
   passwordHash String? // null for Google-only accounts
   googleId     String?        @unique // null for email/password accounts
   role         Role           @default(PATIENT)
+  phone        String? // optional, collected at OTP registration
+  emailVerified Boolean       @default(false) // true after OTP verify / Google / seed
   isBlocked    Boolean        @default(false)
   createdAt    DateTime       @default(now())
   doctorProfile DoctorProfile?
@@ -129,4 +131,26 @@ model ContactMessage {
   message   String
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
+}
+
+// One-time codes for email-verified registration and password reset.
+// Only the bcrypt hash of the 6-digit code is stored, never the code itself.
+// Pending registration data (name/passwordHash/phone/role) lives here until
+// the OTP is verified - then the real User row is created.
+model OtpCode {
+  id           String   @id @default(cuid())
+  email        String
+  purpose      String   // REGISTER | RESET
+  codeHash     String
+  name         String?  // pending registration only
+  passwordHash String?  // pending registration only (already bcrypt-hashed)
+  phone        String?
+  role         Role?    // pending registration only (PATIENT | DOCTOR)
+  attempts     Int      @default(0) // wrong tries; code dies at 5
+  expiresAt    DateTime
+  lastSentAt   DateTime @default(now()) // resend rate limit: 60s
+  createdAt    DateTime @default(now())
+
+  @@unique([email, purpose])
+  @@index([expiresAt])
 }

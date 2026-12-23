@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { AdminService } from './admin.service';
 import {
-  CreateNoticeDto, CreateOfferDto, UpdateBlockDto, UpdateDoctorFlagsDto,
+  CreateNoticeDto, CreateOfferDto, SendFollowupsDto, UpdateBlockDto, UpdateDoctorFlagsDto,
   UpdateNoticeDto, UpdateOfferDto, UpdateRefundDto, UpdateRoleDto,
 } from './dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -53,6 +53,9 @@ export class AdminController {
   }
 
   @Get('followups') followups() { return this.admin.followups(); }
+  @Post('followups/send') sendFollowups(@Body() dto: SendFollowupsDto) {
+    return this.admin.sendFollowups(dto.kind || 'upcoming');
+  }
   @Get('newsletter') newsletter() { return this.admin.newsletter(); }
   @Get('contact-messages') contactMessages() { return this.admin.contactMessages(); }
   @Patch('contact-messages/:id/read') markContactRead(@Param('id') id: string) {

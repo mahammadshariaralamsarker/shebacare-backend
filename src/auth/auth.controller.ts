@@ -1,6 +1,9 @@
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { GoogleDto, LoginDto, RegisterDto } from './dto';
+import {
+  ForgotPasswordDto, GoogleDto, LoginDto, RegisterDto, RequestOtpDto,
+  ResendOtpDto, ResetPasswordDto, VerifyOtpDto,
+} from './dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { CurrentUser } from './current-user.decorator';
 
@@ -8,7 +11,26 @@ import { CurrentUser } from './current-user.decorator';
 export class AuthController {
   constructor(private auth: AuthService) {}
 
+  // OTP-verified registration: request code -> verify code -> account + JWT.
+  @Post('register/request-otp') requestOtp(@Body() dto: RequestOtpDto) {
+    return this.auth.requestRegisterOtp(dto);
+  }
+  @Post('register/verify-otp') verifyOtp(@Body() dto: VerifyOtpDto) {
+    return this.auth.verifyRegisterOtp(dto);
+  }
+  @Post('register/resend-otp') resendOtp(@Body() dto: ResendOtpDto) {
+    return this.auth.resendOtp(dto);
+  }
+  // Deprecated: starts the OTP flow instead of creating an account directly.
   @Post('register') register(@Body() dto: RegisterDto) { return this.auth.register(dto); }
+
+  @Post('forgot-password') forgot(@Body() dto: ForgotPasswordDto) {
+    return this.auth.forgotPassword(dto);
+  }
+  @Post('reset-password') reset(@Body() dto: ResetPasswordDto) {
+    return this.auth.resetPassword(dto);
+  }
+
   @Post('login') login(@Body() dto: LoginDto) { return this.auth.login(dto); }
   @Post('google') google(@Body() dto: GoogleDto) { return this.auth.google(dto); }
 

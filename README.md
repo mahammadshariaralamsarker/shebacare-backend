@@ -211,3 +211,72 @@ npx prisma generate    # refresh the Prisma client
 npm run seed           # also seeds offers SHEBA20 / FIRST10 / HEALTH15 + notices (idempotent)
 npm run build
 ```
+
+## Upgrade: real email (SMTP) + OTP-verified registration
+
+Real mail is sent with **nodemailer** (`src/mail/`, global `MailModule`).
+Mail never breaks a flow: if SMTP is missing or sending fails, the error is
+logged and booking/payment still succeed. OTP mail is the exception — if SMTP
+is configured but the send fails, the request returns `502` so the user knows.
+
+### Gmail App Password setup (do this once)
+1. Turn on **2-Step Verification** for your Google account:
+   https://myaccount.google.com/signinoptions/two-step-verification
+2. Create an **App Password**: https://myaccount.google.com/apppasswords
+   (name it e.g. `ShebaCare`). Google shows a 16-character code once.
+3. Put it in backend `.env` (never commit `.env`, never share the code):
+   ```
+   SMTP_HOST="smtp.gmail.com"
+   SMTP_PORT=587
+   SMTP_USER="your@gmail.com"
+   SMTP_PASS="<16-char app password, spaces removed>"
+   MAIL_FROM="ShebaCare <your@gmail.com>"
+   MAIL_ADMIN="your@gmail.com"   # optional: contact-form copies
+   ```
+   This is **not** your normal Gmail password — normal passwords do not work
+   for SMTP. Run `npm install` once (adds `nodemailer`), restart the backend.
+4. No SMTP set = dev mode: no real mail, OTP is printed in the server log and
+   returned as `devOtp` in the API response **only when `NODE_ENV` is not
+   `production`**, so local testing works. Never rely on that in production.
+
+### OTP registration + password reset
+- `POST /api/auth/register/request-otp { name, email, password, phone?, role? }`
+  — validates, stores the pending registration (bcrypt password hash) in the
+  new `OtpCode` table with a bcrypt hash of a 6-digit code, emails the code.
+  Code expires in **10 minutes**, max **5** wrong attempts, resend allowed
+  once per **60s**. No `User` row exists yet.
+- `POST /api/auth/register/verify-otp { email, code }` — creates the user with
+  `emailVerified: true`, sends a welcome mail, returns `{ token, user }`.
+- `POST /api/auth/register/resend-otp { email, purpose?: REGISTER|RESET }`
+- `POST /api/auth/forgot-password { email }` — always the same generic reply
+  (emails cannot be probed); sends a RESET OTP if the account exists.
+- `POST /api/auth/reset-password { email, code, newPassword }` — verifies OTP,
+  sets the new password, marks `emailVerified: true`, mails a confirmation.
+- `POST /api/auth/register` is **deprecated**: it now only starts the OTP flow
+  (same as `register/request-otp`, no token). Seed/demo accounts are created
+  by `npm run seed` with `emailVerified: true`; Google login also sets it.
+- Login rejects unverified password accounts. Existing accounts created
+  before this upgrade have `emailVerified = false` after `db push` — verify
+  once via Forgot password, re-run `npm run seed` (demo accounts), or set it
+  manually: `UPDATE "User" SET "emailVerified" = true;`
+
+### Mail everywhere
+- Welcome mail after OTP/Google registration; password-changed mail.
+- Appointment booked → patient + doctor. Status change (approved/completed/
+  cancelled/deleted) → patient + doctor.
+- Payment success (real UNPAID → PAID transition only, idempotent) →
+  patient + doctor.
+- Admin follow-ups: `POST /api/admin/followups/send { kind?: upcoming|unpaid|completed|all }`
+  [ADMIN] emails patients for real and returns `{ total, sent, devLogged, failed, mailConfigured }`.
+  `GET /api/admin/followups` list endpoint is unchanged.
+- Newsletter subscribe → welcome mail. Contact form → confirmation to sender
+  (+ copy to `MAIL_ADMIN` if set).
+
+### Database update for this upgrade
+```bash
+npm install            # nodemailer
+npx prisma db push     # User.phone, User.emailVerified, new OtpCode table
+npx prisma generate
+npm run seed           # demo users emailVerified = true
+npm run build
+```

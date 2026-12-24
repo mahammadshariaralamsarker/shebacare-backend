@@ -190,7 +190,8 @@ export class MailService {
       this.logger.warn(`[mail:dev] No mail provider configured — would send to ${to}: "${subject}"`);
       return { sent: false, dev: true };
     }
-    this.logger.log(`[mail] sending to=${to} subject="${subject}" providers=[${this.providers.join(',')}]`);
+    // Never log the subject verbatim: OTP mails carry the code in it.
+    this.logger.log(`[mail] sending to=${to} providers=[${this.providers.join(',')}]`);
     let lastError: any = null;
     for (const provider of this.providers) {
       try {

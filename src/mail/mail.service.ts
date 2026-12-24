@@ -34,6 +34,15 @@ const esc = (v: any) =>
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
+  constructor() {
+    // Startup diagnostics (no secrets): which providers Render actually sees.
+    const from = this.fromParts();
+    this.logger.log(
+      `[mail] providers=[${this.providers.join(',') || 'none'}] from="${from.name} <${from.email}>" ` +
+        `BREVO_API_KEY=${process.env.BREVO_API_KEY ? 'set' : 'missing'} MAIL_FROM=${process.env.MAIL_FROM ? 'set' : 'missing'}`,
+    );
+  }
+
   private transporter: any = null;
   private gmailAccessToken: { token: string; expiresAt: number } | null = null;
   private gmailSender: string | null = null;
@@ -144,8 +153,9 @@ export class MailService {
               headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
               body: JSON.stringify({ from: `${from.name} <${from.email}>`, to: [to], subject, html }),
             });
+      const detail = (await res.text().catch(() => '')).slice(0, 300);
+      this.logger.log(`[mail] ${provider} API HTTP ${res.status} to=${to} from=${from.email} response=${detail || '(empty)'}`);
       if (!res.ok) {
-        const detail = (await res.text().catch(() => '')).slice(0, 300);
         throw new Error(`${provider} API HTTP ${res.status}: ${detail}`);
       }
     } finally {
@@ -180,6 +190,7 @@ export class MailService {
       this.logger.warn(`[mail:dev] No mail provider configured — would send to ${to}: "${subject}"`);
       return { sent: false, dev: true };
     }
+    this.logger.log(`[mail] sending to=${to} subject="${subject}" providers=[${this.providers.join(',')}]`);
     let lastError: any = null;
     for (const provider of this.providers) {
       try {

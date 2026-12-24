@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
 import { randomInt } from 'crypto';
@@ -13,6 +13,7 @@ const MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   constructor(private prisma: PrismaService, private mail: MailService) {}
 
   // Never send passwordHash / googleId to the client.
@@ -69,7 +70,11 @@ export class AuthService {
     // hang, and awaiting it here made the OTP request look frozen on the
     // frontend. The code is already saved, so respond now; if delivery
     // fails it is logged and the user can resend after the 60s gap.
-    void this.mail.sendOtp(email, name, code, purpose).catch(() => undefined);
+    this.logger.log(`[otp] saved purpose=${purpose} email=${email} mailConfigured=${this.mail.configured} provider=${this.mail.provider}`);
+    void this.mail
+      .sendOtp(email, name, code, purpose)
+      .then((r) => this.logger.log(`[otp] mail result purpose=${purpose} email=${email} sent=${r.sent} error=${r.error || 'none'}`))
+      .catch((e) => this.logger.error(`[otp] mail crashed purpose=${purpose} email=${email}: ${e?.message || e}`));
     return {
       message: this.mail.configured
         ? 'OTP sent to your email. It expires in 10 minutes.'

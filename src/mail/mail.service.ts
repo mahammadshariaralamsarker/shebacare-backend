@@ -16,11 +16,12 @@ const esc = (v: any) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]),
   );
 
-// Real email sending. Provider priority:
-//  1. Gmail API over HTTPS (GMAIL_CLIENT_ID + GMAIL_CLIENT_SECRET +
+// Real email sending. Provider priority (with fallback to the next one
+// if a provider fails):
+//  1. Brevo HTTPS API  (BREVO_API_KEY)  — works on Render FREE tier.
+//  2. Gmail API over HTTPS (GMAIL_CLIENT_ID + GMAIL_CLIENT_SECRET +
 //     GMAIL_REFRESH_TOKEN) — free, no new account, works on Render FREE.
 //     Setup steps are in README ("Email on Render free").
-//  2. Brevo HTTPS API  (BREVO_API_KEY)  — works on Render FREE tier.
 //  3. Resend HTTPS API (RESEND_API_KEY) — works on Render FREE tier.
 //  4. SMTP (Gmail App Password: SMTP_HOST=smtp.gmail.com, SMTP_PORT=587,
 //     SMTP_USER=your@gmail.com, SMTP_PASS=<16-char app password>).
@@ -37,12 +38,17 @@ export class MailService {
   private gmailAccessToken: { token: string; expiresAt: number } | null = null;
   private gmailSender: string | null = null;
 
+  private get providers(): Array<'brevo' | 'gmail' | 'resend' | 'smtp'> {
+    const list: Array<'brevo' | 'gmail' | 'resend' | 'smtp'> = [];
+    if (process.env.BREVO_API_KEY) list.push('brevo');
+    if (process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN) list.push('gmail');
+    if (process.env.RESEND_API_KEY) list.push('resend');
+    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) list.push('smtp');
+    return list;
+  }
+
   get provider(): 'gmail' | 'brevo' | 'resend' | 'smtp' | 'none' {
-    if (process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN) return 'gmail';
-    if (process.env.BREVO_API_KEY) return 'brevo';
-    if (process.env.RESEND_API_KEY) return 'resend';
-    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
-    return 'none';
+    return this.providers[0] ?? 'none';
   }
 
   get configured(): boolean {
@@ -119,13 +125,13 @@ export class MailService {
     }
   }
 
-  private async sendViaHttps(to: string, subject: string, html: string): Promise<void> {
+  private async sendViaHttps(provider: 'brevo' | 'resend', to: string, subject: string, html: string): Promise<void> {
     const from = this.fromParts();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15_000);
     try {
       const res =
-        this.provider === 'brevo'
+        provider === 'brevo'
           ? await fetch('https://api.brevo.com/v3/smtp/email', {
               method: 'POST',
               signal: ctrl.signal,
@@ -140,7 +146,7 @@ export class MailService {
             });
       if (!res.ok) {
         const detail = (await res.text().catch(() => '')).slice(0, 300);
-        throw new Error(`${this.provider} API HTTP ${res.status}: ${detail}`);
+        throw new Error(`${provider} API HTTP ${res.status}: ${detail}`);
       }
     } finally {
       clearTimeout(timer);
@@ -174,27 +180,31 @@ export class MailService {
       this.logger.warn(`[mail:dev] No mail provider configured — would send to ${to}: "${subject}"`);
       return { sent: false, dev: true };
     }
-    try {
-      if (this.provider === 'gmail') {
-        await this.sendViaGmail(to, subject, html);
-      } else if (this.provider === 'brevo' || this.provider === 'resend') {
-        await this.sendViaHttps(to, subject, html);
-      } else {
-        await this.transport().sendMail({
-          from: process.env.MAIL_FROM || `ShebaCare <${process.env.SMTP_USER}>`,
-          to,
-          subject,
-          html,
-        });
+    let lastError: any = null;
+    for (const provider of this.providers) {
+      try {
+        if (provider === 'gmail') {
+          await this.sendViaGmail(to, subject, html);
+        } else if (provider === 'brevo' || provider === 'resend') {
+          await this.sendViaHttps(provider, to, subject, html);
+        } else {
+          await this.transport().sendMail({
+            from: process.env.MAIL_FROM || `ShebaCare <${process.env.SMTP_USER}>`,
+            to,
+            subject,
+            html,
+          });
+        }
+        this.logger.log(`Mail sent via ${provider} to ${to}: "${subject}"`);
+        return { sent: true };
+      } catch (e: any) {
+        // Try the next configured provider instead of giving up.
+        lastError = e;
+        this.logger.error(`Mail failed via ${provider} to ${to}: [${e?.code || e?.responseCode || 'ERR'}] ${e?.message || e}`);
       }
-      this.logger.log(`Mail sent via ${this.provider} to ${to}: "${subject}"`);
-      return { sent: true };
-    } catch (e: any) {
-      // Never crash the caller (booking/payment) because mail failed.
-      // Visible in Render logs as: ERROR [MailService] Mail failed via ...
-      this.logger.error(`Mail failed via ${this.provider} to ${to}: [${e?.code || e?.responseCode || 'ERR'}] ${e?.message || e}`);
-      return { sent: false, error: e?.message || 'mail failed' };
     }
+    // Never crash the caller (booking/payment) because mail failed.
+    return { sent: false, error: lastError?.message || 'mail failed' };
   }
 
   private layout(title: string, body: string): string {

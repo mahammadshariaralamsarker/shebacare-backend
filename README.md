@@ -9,9 +9,9 @@ The server enforces the key business rule: **the same doctor slot can never be
 double-booked**.
 
 ## Live links
-- Live server: _placeholder — add deployed URL here_
-- Live client: _placeholder — add deployed URL here_
-- Client repo: _placeholder_
+- Live server: https://shebacare-backend.onrender.com (health: https://shebacare-backend.onrender.com/health, Swagger: https://shebacare-backend.onrender.com/api/docs)
+- Live client: https://shebacare-frontend.vercel.app
+- Client repo: https://github.com/mahammadshariaralamsarker/shebacare-frontend
 
 ## Roles
 | Role | Can do |
